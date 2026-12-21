@@ -1,0 +1,2 @@
+User-supplied authoring workflow for UI and logic prototypes.
+Adds applies_to: [] so this authoring workflow is not selected for code/diff review. Supporting files are retained unchanged.

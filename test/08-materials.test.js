@@ -1,0 +1,44 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { normalizeClassroom } = require('../src/lib/store');
+const { editMaterial, excluded, activeMaterials } = require('../src/lib/materials');
+
+test('done and restore stay local to one classroom and survive reload', () => {
+  const a = normalizeClassroom({ folderPaths: ['Book'] });
+  const b = structuredClone(a);
+  editMaterial(a, 'folderPaths', 'Book', 'done');
+  const reloaded = normalizeClassroom(JSON.parse(JSON.stringify(a)));
+  assert.deepEqual(activeMaterials(reloaded).folderPaths, []);
+  assert.equal(excluded(reloaded, 'Book/Chapter.md'), true);
+  assert.equal(excluded(b, 'Book/Chapter.md'), false);
+  editMaterial(reloaded, 'folderPaths', 'Book', 'restore');
+  assert.equal(excluded(reloaded, 'Book/Chapter.md'), false);
+});
+
+test('moving a PDF preserves progress and undo restores the old order and destination', () => {
+  const a = normalizeClassroom({ pdfPaths: ['a.pdf','b.pdf'], pdfStates: { 'a.pdf': { page: 19 } } });
+  const b = normalizeClassroom({ pdfStates: { 'a.pdf': { page: 2 } } });
+  const change = editMaterial(a, 'pdfPaths', 'a.pdf', 'move', b);
+  assert.equal(excluded(a, 'a.pdf'), true);
+  assert.deepEqual(b.pdfPaths, ['a.pdf']);
+  assert.equal(b.pdfStates['a.pdf'].page, 19);
+  change.undo();
+  assert.deepEqual(a.pdfPaths, ['a.pdf','b.pdf']);
+  assert.deepEqual(b.pdfPaths, []);
+  assert.equal(b.pdfStates['a.pdf'].page, 2);
+});
+
+test('copy isolates web progress, rejects duplicates and never deletes the original', () => {
+  const site = { id: 'site', url: 'https://example.org', videoTime: 8 };
+  const a = normalizeClassroom({ websites: [site] });
+  const b = normalizeClassroom({});
+  editMaterial(a, 'websites', site, 'copy', b);
+  b.websites[0].videoTime = 50;
+  assert.equal(a.websites[0].videoTime, 8);
+  assert.throws(() => editMaterial(a, 'websites', site, 'move', b), /Already/);
+  const change = editMaterial(b, 'websites', site, 'remove');
+  assert.equal(excluded(b, site), true);
+  assert.equal(a.websites.length, 1);
+  change.undo();
+  assert.equal(b.websites[0].videoTime, 50);
+});

@@ -1,0 +1,11 @@
+{
+  "name": "shakthi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Shakthi Obsidian plugin: study classrooms, side-by-side splits, 1Password and Keychain auto-login webviews, scroll/video/PDF memory, Paperman surfaces, and idle-aware study tracking.",
+  "scripts": {
+    "build": "node scripts/build.js",
+    "test": "node --test test/*.test.js",
+    "deploy": "node scripts/build.js && node scripts/deploy.js"
+  }
+}

@@ -1,0 +1,165 @@
+const { installReferences } = require('./lib/references');
+const { installImageResize } = require('./lib/image-resize');
+const { installSpeechify } = require('./lib/speechify');
+const { installNewTab } = require('./lib/new-tab');
+const { BookNotes } = require('./lib/book-notes');
+const { Notice, Plugin, addIcon } = require('obsidian');
+const { ShakthiStore } = require('./lib/store');
+const { ExplorerManager, TRIDENT_SVG_INNER } = require('./lib/explorer');
+const { LayoutManager } = require('./lib/layout');
+const { WebviewManager } = require('./lib/webview');
+const { PositionMemory, parseTimestampFromUrl } = require('./lib/memory');
+const { PaperManager } = require('./lib/paper');
+const { StudyTracker } = require('./lib/tracker');
+const { ShakthiSettingTab } = require('./lib/settings');
+
+module.exports = class ShakthiPlugin extends Plugin {
+  async onload() {
+    if (typeof addIcon === 'function') {
+      addIcon('shakthi-trident', TRIDENT_SVG_INNER);
+    }
+    this.activityEntries = [];
+    this.store = new ShakthiStore(this);
+    await this.store.load();
+    this.explorer = new ExplorerManager(this);
+    this.bookNotes = new BookNotes(this);
+    this.layout = new LayoutManager(this);
+    this.webviewManager = new WebviewManager(this);
+    this.memory = new PositionMemory(this);
+    this.paper = new PaperManager(this);
+    this.tracker = new StudyTracker(this);
+    this.webviewManager.registerView();
+    this.layout.start();
+    this.explorer.start();
+    this.tracker.start();
+    this.addSettingTab(new ShakthiSettingTab(this.app, this));
+    this.registerStudyCommands();
+    installReferences(this);
+    installImageResize(this);
+    installSpeechify(this);
+    installNewTab(this);
+    this.addRibbonIcon('shakthi-trident', 'Shakthi', () => this.run(() => this.explorer.showClassrooms()));
+    this.logActivity('Shakthi ready');
+    this.app.workspace.onLayoutReady(() => {
+      if (this.unloading) return;
+      const classroom = this.getActiveClassroom();
+      this.paper.applyClassroomSurface(classroom);
+      if (classroom) this.run(() => this.layout.activateClassroom(classroom.id, { restore: true }));
+    });
+  }
+
+  logActivity(message) {
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const time = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    this.activityEntries ||= [];
+    if (this.activityEntries[0]?.message === message) return;
+    this.activityEntries.unshift({ time, message });
+    if (this.activityEntries.length > 40) this.activityEntries.length = 40;
+    this.explorer?.updateActivityLog?.();
+  }
+
+  getActiveClassroom() {
+    return this.store.getClassroom(this.store.data.activeClassroomId);
+  }
+
+  async onClassroomChanged() {
+    this.refreshClassroomUi();
+  }
+
+  refreshClassroomUi() {
+    if (this.unloading) return;
+    this.paper.applyClassroomSurface(this.getActiveClassroom());
+    this.explorer.refresh(true);
+  }
+
+  renderPaperSelector(container, classroom) {
+    if (!classroom) {
+      const data = this.store.data;
+      return this.paper.renderSwatchSelector(container, data.defaultPaperPreset, data.defaultReaderOverlay,
+        ({ presetId, readerOverlay }) => this.run(async () => {
+          data.defaultPaperPreset = presetId;
+          data.defaultReaderOverlay = readerOverlay;
+          await this.store.save();
+          this.refreshClassroomUi();
+        }));
+    }
+    return this.paper.renderSwatchSelector(container, classroom.paperPreset, classroom.paperOverlayOnReader,
+      ({ presetId, readerOverlay }) => this.run(async () => {
+        const current = this.store.getClassroom(classroom.id);
+        if (!current) return;
+        current.paperPreset = presetId;
+        current.paperOverlayOnReader = readerOverlay;
+        await this.store.save();
+        this.logActivity(`Paper surface set to ${presetId}`);
+        this.refreshClassroomUi();
+      }));
+  }
+
+  registerStudyCommands() {
+    this.addCommand({ id: 'new-classroom', name: 'New classroom',
+      callback: () => this.explorer.promptNewClassroom() });
+    this.addCommand({ id: 'exit-classroom', name: 'Exit study classroom',
+      callback: () => this.run(() => this.layout.exitClassroom()) });
+    this.addCommand({ id: 'reset-classroom-layout', name: 'Reset classroom split layout', checkCallback: checking => {
+      const classroom = this.getActiveClassroom();
+      if (!classroom) return false;
+      if (!checking) this.run(() => this.layout.activateClassroom(classroom.id, { reset: true }));
+      return true;
+    } });
+    this.addCommand({ id: 'stamp-pdf-page', name: 'Stamp current PDF page into study note', checkCallback: checking => {
+      const leaf = this.app.workspace.getMostRecentLeaf?.() ?? this.app.workspace.activeLeaf;
+      if (!this.memory.capturePdfLeafState(leaf)) return false;
+      if (!checking) this.run(() => this.memory.stampPdfPageToNote(leaf));
+      return true;
+    } });
+    this.registerMarkdownPostProcessor(container => {
+      for (const anchor of container.querySelectorAll('a[href*="#shakthi-t="]')) {
+        const url = new URL(anchor.href);
+        if (!['http:', 'https:'].includes(url.protocol)) continue;
+        const videoTime = parseTimestampFromUrl(url.href);
+        if (videoTime === null) continue;
+        url.hash = '';
+        anchor.addEventListener('click', event => {
+          if (this.unloading) return;
+          event.preventDefault();
+          event.stopPropagation();
+          this.run(() => this.layout.openWebsiteOrPdfInRightPane({
+            kind: 'web', url: url.href, title: anchor.textContent, videoTime, seekTo: videoTime,
+          }));
+        });
+      }
+    });
+  }
+
+  async onExternalSettingsChange() {
+    const incoming = await this.loadData();
+    if (this.unloading) return;
+    const previousId = this.store.data.activeClassroomId;
+    const previousLogins = JSON.stringify(this.store.data.siteLogins);
+    this.store.mergeExternalData(incoming);
+    const classroom = this.getActiveClassroom();
+    if (JSON.stringify(this.store.data.siteLogins) !== previousLogins) {
+      this.webviewManager.invalidateCredentials();
+    }
+    if (classroom && classroom.id !== previousId) await this.layout.activateClassroom(classroom.id, { restore: true });
+    this.refreshClassroomUi();
+  }
+
+  run(action) {
+    return Promise.resolve().then(action).catch(error => {
+      console.error('[Shakthi]', error);
+      this.logActivity('Error: ' + (error.message || 'Action failed'));
+      new Notice(error.message || 'Shakthi could not complete the action');
+    });
+  }
+
+  onunload() {
+    this.unloading = true;
+    this.layout?.stop();
+    this.tracker?.stop();
+    this.webviewManager?.dispose();
+    this.paper?.stop?.();
+    this.explorer?.stop();
+  }
+};

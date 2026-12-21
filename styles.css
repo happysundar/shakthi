@@ -1,0 +1,595 @@
+/* The native vault stays available through Vault. */
+.nav-files-container.shakthi-hide-native-tree > div,
+.nav-files-container.shakthi-hide-native-tree > .tree-item.mod-root { display: none !important; }
+
+.shakthi-classroom-panel {
+  --bg: var(--sh-bg, var(--background-secondary));
+  --panel: var(--sh-panel, var(--background-primary));
+  --ink: var(--sh-ink, var(--text-normal));
+  --muted: var(--sh-muted, var(--text-muted));
+  --line: var(--sh-line, var(--background-modifier-border));
+  --edge: var(--sh-edge, var(--background-modifier-border-hover));
+  --accent: var(--sh-accent, var(--interactive-accent));
+  --wash: var(--sh-wash, var(--background-modifier-hover));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 4px 0 12px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg) var(--sh-texture, none);
+  color: var(--ink);
+  font: 500 13px/1.45 var(--font-interface);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  flex-shrink: 0;
+}
+.shakthi-classroom-panel :is(.sh-heading,.sh-count,.sh-heading > span,button:where(:not(.shakthi-paper-option)),summary) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.shakthi-classroom-panel :is(.sh-heading,.sh-count) {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.shakthi-classroom-panel .sh-heading {
+  margin: 0 -13px;
+  padding: 12px 13px;
+  background: var(--panel);
+  border-radius: 11px 11px 0 0;
+  border-bottom: 1px solid var(--line);
+}
+.shakthi-classroom-panel .sh-heading > button.sh-brand {
+  font: 700 21px/1.25 "Space Grotesk", var(--font-interface);
+  letter-spacing: -.5px;
+  padding: 2px 6px 2px 2px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+.shakthi-classroom-panel .sh-heading > button.sh-brand:hover { background: var(--wash); }
+.shakthi-classroom-panel :is(.shakthi-btn-icon,.sh-arrow) { display: inline-flex; flex: none; }
+.shakthi-classroom-panel svg.svg-icon { width: 16px; height: 16px; color: inherit; }
+.shakthi-classroom-panel .sh-heading > .sh-brand svg { width: 24px; height: 26px; color: var(--accent); }
+.shakthi-classroom-panel button:not(.shakthi-paper-option) {
+  min-height: 33px;
+  height: auto;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  padding: 6px 10px;
+  box-shadow: none;
+  background-color: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+}
+.shakthi-classroom-panel button:not(.shakthi-paper-option) {
+  font: 600 12px/1.4 var(--font-interface);
+  justify-content: center;
+  white-space: normal;
+}
+.shakthi-classroom-panel > button:is(.sh-switch,.sh-class-choice),
+.shakthi-classroom-panel .sh-archived-list > button.sh-class-choice {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  font-size: 14px;
+  padding: 8px 10px;
+  gap: 10px;
+}
+.shakthi-classroom-panel .sh-archived-classrooms {
+  margin-bottom: 12px;
+}
+.shakthi-classroom-panel .sh-archived-classrooms > summary {
+  padding: 4px 2px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.shakthi-classroom-panel .sh-archived-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.shakthi-classroom-panel button.sh-class-choice.sh-archived {
+  opacity: 0.78;
+}
+.shakthi-classroom-panel .sh-archived-list > button.sh-class-choice .sh-arrow { margin-left: auto; }
+.shakthi-classroom-panel [data-tone=book] { --tone: light-dark(#a2442c, #ffad96); }
+.shakthi-classroom-panel [data-tone=course] { --tone: light-dark(#107462, #78dbca); }
+.shakthi-classroom-panel [data-tone=video] { --tone: light-dark(#7447a0, #dbbaff); }
+.shakthi-classroom-panel [data-tone=notes] { --tone: light-dark(#966305, #f6c369); }
+.shakthi-classroom-panel [data-tone=folder] { --tone: light-dark(#2d6fb0, #8cbcf0); }
+.shakthi-classroom-panel .sh-class-tile {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  flex: none;
+  background: color-mix(in srgb, var(--tone, var(--accent)) 16%, transparent);
+  color: var(--tone, var(--accent));
+}
+.shakthi-classroom-panel .sh-class-tile svg.svg-icon { width: 17px; height: 17px; }
+.shakthi-classroom-panel .sh-class-cover {
+  width: 38px;
+  height: 52px;
+  object-fit: cover;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  flex: none;
+  display: block;
+}
+.shakthi-classroom-panel .sh-class-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shakthi-classroom-panel > button.sh-class-choice[aria-current=true] {
+  color: var(--ink);
+  border-color: var(--tone, var(--accent));
+  background: color-mix(in srgb, var(--tone, var(--accent)) 8%, var(--panel));
+}
+.shakthi-classroom-panel > button.sh-class-choice[aria-current=true] small {
+  color: var(--tone, var(--accent));
+  font-weight: 600;
+}
+.shakthi-classroom-panel > button.sh-switch {
+  font: 700 19px/1.25 "Space Grotesk", var(--font-interface);
+}
+.shakthi-classroom-panel > button.sh-switch .shakthi-btn-icon { color: var(--tone, var(--accent)); }
+.shakthi-classroom-panel > button[aria-current=true]:not(.sh-class-choice) {
+  color: var(--accent);
+  background: var(--wash);
+  border-color: var(--accent);
+}
+.shakthi-classroom-panel > button .sh-arrow { margin-left: auto; }
+.shakthi-classroom-panel > button:last-child { margin-bottom: 12px; }
+.shakthi-classroom-panel .sh-list,
+.shakthi-classroom-panel .shakthi-study-bar {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.shakthi-classroom-panel summary {
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 8px 10px;
+  list-style: none;
+}
+.shakthi-classroom-panel .sh-list details[open] > summary svg,
+.shakthi-classroom-panel .sh-row[aria-expanded=true] .sh-arrow { transform: rotate(90deg); }
+.shakthi-classroom-panel details + details { border-top: 1px solid var(--line); }
+.shakthi-classroom-panel .sh-list button.sh-row {
+  width: 100%;
+  padding: 9px 10px;
+  font-size: 13px;
+  gap: 10px;
+  justify-content: flex-start;
+  text-align: left;
+  border: 0;
+  border-radius: 0;
+}
+.shakthi-classroom-panel .sh-list button.sh-row + button.sh-row { border-top: 1px solid var(--line); }
+.shakthi-classroom-panel .sh-row > span:nth-child(2) { min-width: 0; flex: 1; }
+.shakthi-classroom-panel :is(small,.sh-arrow) { display: block; font: 500 11.5px/1.5 var(--font-interface); color: var(--muted); }
+.shakthi-classroom-panel .sh-row .shakthi-btn-icon { color: var(--accent); }
+.shakthi-classroom-panel [data-kind=book-open] .shakthi-btn-icon { color: light-dark(#a2442c,#ffad96); }
+.shakthi-classroom-panel [data-kind=circle-play] .shakthi-btn-icon { color: light-dark(#7447a0,#dbbaff); }
+.shakthi-classroom-panel [data-kind=notebook-pen] .shakthi-btn-icon { color: light-dark(#107462,#78dbca); }
+.shakthi-classroom-panel [data-kind=folder] .shakthi-btn-icon { color: light-dark(#966305,#f6c369); }
+.shakthi-classroom-panel .sh-children { padding-left: 15px; border-left: 2px solid var(--line); }
+.shakthi-classroom-panel :is(button:hover,button[aria-pressed=true],summary:hover,select:hover),
+.shakthi-classroom-panel .sh-list button.sh-row:hover {
+  background-color: var(--wash);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.shakthi-classroom-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.shakthi-study-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto auto;
+  align-items: center;
+  gap: 7px;
+  padding: 10px;
+  font-size: 12px;
+}
+.shakthi-study-bar input[type=text] {
+  width: 100%; min-width: 0; border: 0; box-shadow: none; padding: 0;
+  font: 700 12px var(--font-interface); color: var(--ink); background: none;
+}
+.shakthi-study-bar input[type=checkbox] { margin: 0; }
+.shakthi-study-bar .shakthi-study-dot { grid-column: 3; grid-row: 1; }
+.shakthi-study-bar .shakthi-study-badge { grid-column: 4; grid-row: 1; }
+.shakthi-study-bar progress { grid-column: 1 / -1; width: 100%; height: 6px; appearance: none; }
+.shakthi-study-bar progress::-webkit-progress-bar { background: var(--line); border-radius: 6px; }
+.shakthi-study-bar progress::-webkit-progress-value { background: var(--accent); border-radius: 6px; }
+.shakthi-browser-toolbar { display: flex; flex-wrap: wrap; gap: 6px; }
+.shakthi-browser-toolbar button:not([hidden]), .shakthi-login-drawer button {
+  display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--sh-edge,var(--background-modifier-border-hover));
+}
+.shakthi-browser-toolbar button svg { width: 16px; height: 16px; }
+.shakthi-activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow-y: auto;
+  max-height: 45vh;
+  font-size: 11px;
+  font-family: var(--font-monospace);
+}
+
+.shakthi-activity-entry {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  line-height: 1.35;
+  color: var(--text-normal);
+}
+
+.shakthi-activity-time {
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.shakthi-settings-group {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  margin-bottom: 8px;
+  padding: 8px 12px;
+}
+
+.shakthi-settings-group summary {
+  cursor: pointer;
+  font-weight: var(--font-semibold);
+}
+
+.shakthi-classroom-panel .sh-material {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+  gap: 4px;
+}
+.shakthi-classroom-panel :is(.sh-material,.sh-book-notes) + .sh-material { border-top: 1px solid var(--line); }
+.shakthi-classroom-panel .sh-material:has(.sh-book-toggle) { padding-left: 8px; }
+.shakthi-classroom-panel .sh-book-toggle[aria-expanded=true] { color: var(--accent); background: var(--wash); }
+.shakthi-classroom-panel .sh-book-notes:not([hidden]) {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 5px;
+  margin: 0 8px 10px 23px; padding-left: 10px; border-left: 2px solid var(--line);
+}
+.shakthi-classroom-panel .sh-book-actions { display: flex; gap: 5px; flex-wrap: wrap; }
+.shakthi-classroom-panel .sh-book-notes button {
+  min-width: 0; max-width: 100%; min-height: 32px; padding: 5px 8px; gap: 6px;
+  font-size: 12px; white-space: normal; overflow-wrap: anywhere;
+}
+.shakthi-classroom-panel .sh-book-notes button > span { display: inline-flex; flex: none; }
+.shakthi-classroom-panel .sh-book-actions button { flex: 1 1 auto; }
+.shakthi-classroom-panel .sh-book-notes button.sh-chapter {
+  justify-content: flex-start; text-align: left; color: var(--accent);
+}
+.shakthi-classroom-panel .sh-material .sh-row { min-width: 0; flex: 1; }
+.shakthi-classroom-panel .sh-material button.sh-more {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  flex: none;
+}
+.shakthi-classroom-panel .sh-done summary { color: light-dark(#12694e,#8cdbbc); }
+.shakthi-classroom-panel .sh-done-empty { padding: 4px 12px 12px; color: var(--muted); font-size: 12px; }
+
+.shakthi-browser-toolbar .shakthi-membership:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
+  color: light-dark(#12694e, #8cdbbc);
+  font: 600 13px var(--font-interface);
+  white-space: nowrap;
+}
+.shakthi-browser-toolbar [hidden] { display: none !important; }
+.shakthi-find-bar:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: var(--background-secondary);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.shakthi-find-bar[hidden] { display: none !important; }
+.shakthi-find-input {
+  flex: 1 1 140px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font: 13px var(--font-interface);
+}
+.shakthi-find-count {
+  min-width: 44px;
+  text-align: right;
+  font: 500 12px var(--font-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+.shakthi-find-bar button.clickable-icon {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  justify-content: center;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+}
+.shakthi-find-bar button.clickable-icon:hover:not(:disabled) {
+  background: var(--background-modifier-hover);
+}
+.shakthi-find-bar button.clickable-icon:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.shakthi-classroom-panel { padding-bottom: 12px; }
+.shakthi-classroom-panel .sh-heading { justify-content: flex-start; }
+.shakthi-classroom-panel .sh-shortcuts { display: flex; align-items: center; flex: 1 0 auto; gap: 3px; }
+.shakthi-classroom-panel .sh-shortcuts button,
+.shakthi-browser-toolbar button.clickable-icon:not([hidden]) {
+  flex: 0 0 32px; width: 32px; height: 32px; min-height: 32px; padding: 0;
+  justify-content: center; border: none; border-radius: 6px; box-shadow: none;
+  background: transparent; color: var(--sh-ink,var(--text-normal)); cursor: pointer;
+}
+.shakthi-classroom-panel .sh-shortcuts button:is(:hover,[aria-pressed=true],[aria-expanded=true]),
+.shakthi-browser-toolbar button.clickable-icon:not([hidden]):hover { background: var(--sh-wash,var(--background-modifier-hover)); }
+.shakthi-browser-toolbar button.clickable-icon.sh-link:not([hidden]) {
+  color: var(--sh-on,var(--text-on-accent)); background: var(--sh-accent,var(--interactive-accent));
+}
+.shakthi-browser-toolbar button.sh-link:hover { filter: brightness(.9); }
+.shakthi-browser-toolbar { container: shbar / inline-size; }
+.shakthi-browser-toolbar input { min-width: 0; }
+.shakthi-browser-toolbar button.clickable-icon.shakthi-speech-action:not([hidden]),
+.shakthi-speech-action.clickable-icon {
+  box-sizing: border-box;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+}
+.shakthi-speech-action:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+.shakthi-browser-toolbar .shakthi-membership:not([hidden]) { padding: 0 3px; }
+@container shbar (max-width: 389px) {
+  .shakthi-browser-toolbar :is(.sh-arrow-right,.sh-refresh-cw):not([hidden]) { display: none !important; }
+}
+@container shbar (max-width: 265px) {
+  .shakthi-browser-toolbar .sh-arrow-left:not([hidden]) { display: none !important; }
+}
+
+.shakthi-classroom-panel .sh-shortcuts [data-shakthi-control=new] {
+  color: var(--accent); background: var(--wash);
+}
+.shakthi-classroom-panel .sh-shortcuts [data-shakthi-control=exit] {
+  margin-left: auto; position: relative;
+}
+.shakthi-classroom-panel .sh-shortcuts [data-shakthi-control=exit]:is(:hover,:focus-visible) {
+  color: var(--text-error);
+  background: color-mix(in srgb, var(--text-error) 10%, var(--panel));
+}
+.shakthi-classroom-panel .sh-tools {
+  position: fixed; inset: auto; margin: 0; padding: 5px; box-sizing: border-box;
+  overflow: auto; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-s);
+}
+.shakthi-classroom-panel .sh-tools > button[data-shakthi-control],
+.shakthi-classroom-panel .sh-tools button.shakthi-paper-selector {
+  justify-content: flex-start; width: 100%; gap: 10px;
+  padding: 7px 9px; border: 0; border-radius: 5px; min-height: 32px;
+  font-size: 13px; font-weight: 500;
+}
+.shakthi-classroom-panel .sh-tools > div:first-child {
+  border-bottom: 1px solid var(--line); margin-bottom: 4px; padding-bottom: 4px;
+}
+.shakthi-classroom-panel .sh-tools > button:disabled { opacity: .55; cursor: default; }
+.shakthi-classroom-panel .sh-tools button:not(:disabled):not(.shakthi-paper-option):hover {
+  background: var(--wash); color: var(--accent);
+}
+.shakthi-classroom-panel > button[data-shakthi-control=back] {
+  align-self: flex-start; background: transparent; border: none; padding: 0 4px;
+}
+
+/* Classroom activity */
+.shakthi-classroom-panel .sh-calendar {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 12px; container: shcalendar / inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.sh-calendar .sh-month, .sh-calendar .sh-date-heading {
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+}
+.sh-calendar .sh-month strong, .sh-calendar .sh-date-heading strong {
+  font: 700 16px/1.3 "Space Grotesk",var(--font-interface); margin-right: auto;
+}
+.shakthi-classroom-panel .sh-calendar button[data-calendar] {
+  border: 0; color: var(--ink); min-height: 30px; padding: 4px 7px; border-radius: 6px;
+  background: transparent; font-weight: 500;
+}
+.shakthi-classroom-panel .sh-calendar button[data-calendar]:disabled { opacity: .42; cursor: default; }
+.sh-calendar .sh-month-stats {
+  margin: 12px 0; display: grid; grid-template-columns: repeat(3,1fr);
+  gap: 6px; border-block: 1px solid var(--line); padding: 12px 0;
+}
+.sh-calendar .sh-month-stats strong { font: 700 17px "Space Grotesk",var(--font-interface); }
+.sh-calendar .sh-month-stats > div:first-child { color: var(--accent); }
+.sh-calendar .sh-days { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 3px; }
+.sh-calendar .sh-days > span { color: var(--muted); text-align: center; font-size: 11px; padding-bottom: 5px; }
+.shakthi-classroom-panel .sh-calendar .sh-days button {
+  display: flex; flex-direction: column; position: relative; min-width: 0;
+  gap: 1px; padding: 4px 0; min-height: 43px; font-size: 13px; font-weight: 600;
+}
+.sh-calendar .sh-days button small { font-size: 10px; color: inherit; white-space: nowrap; }
+.shakthi-classroom-panel .sh-days button[data-calendar][data-level="1"] { background: color-mix(in srgb,var(--accent) 8%,var(--panel)); }
+.shakthi-classroom-panel .sh-days button[data-calendar][data-level="2"] { background: color-mix(in srgb,var(--accent) 16%,var(--panel)); }
+.shakthi-classroom-panel .sh-days button[data-calendar][data-level="3"] { background: color-mix(in srgb,var(--accent) 25%,var(--panel)); }
+.shakthi-classroom-panel .sh-calendar button[data-calendar]:not(:disabled):hover { background: var(--wash); color: var(--accent); }
+.shakthi-classroom-panel .sh-days button[data-calendar][aria-current=date] { box-shadow: inset 0 0 0 1px var(--accent); }
+.shakthi-classroom-panel .sh-calendar .sh-days button[data-calendar][aria-pressed=true] {
+  background: var(--accent); color: var(--sh-on,var(--text-on-accent));
+}
+.sh-calendar .has-notes::after { content: ""; position: absolute; width: 4px; height: 4px; border-radius: 50%; right: 4px; top: 5px; background: currentColor; }
+.sh-calendar .sh-day-details, .sh-calendar .sh-trend { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.sh-calendar .sh-date-heading { margin-bottom: 5px; }
+.sh-calendar .sh-date-heading > span { font-weight: 700; color: var(--accent); }
+.sh-calendar .sh-day-details .sh-section-label { font-weight: 700; margin-top: 12px; }
+.shakthi-classroom-panel .sh-calendar .sh-day-details button {
+  display: flex; justify-content: flex-start; width: 100%; padding: 5px 3px; text-align: left; gap: 8px;
+}
+.sh-calendar .sh-day-details button > span:first-child { color: var(--accent); display: flex; flex: none; }
+.sh-calendar .sh-day-details button > span:last-child { overflow-wrap: anywhere; }
+.sh-calendar .sh-day-details details { margin-top: 9px; }
+.shakthi-classroom-panel .sh-calendar summary { list-style: disclosure-closed; display: list-item; padding: 4px 0; cursor: pointer; }
+.sh-calendar .sh-week-chart { margin-top: 8px; }
+.sh-calendar .sh-week-vals {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr);
+  gap: 8px; margin-bottom: 14px; text-align: center;
+}
+.sh-calendar .sh-week-val {
+  font-size: 10px; line-height: 1.2; color: var(--muted);
+  white-space: nowrap; min-height: 12px;
+}
+.sh-calendar .sh-week-val[data-state="current"] { color: var(--accent); font-weight: 600; }
+.sh-calendar .sh-week-val[data-state="future"] { opacity: .45; }
+.sh-calendar .sh-week-plot {
+  position: relative; height: 76px;
+  border-bottom: 1px solid var(--line);
+}
+.sh-calendar .sh-goal-line {
+  position: absolute; left: 0; right: 0; border-top: 1px dashed color-mix(in srgb,var(--accent) 55%,transparent);
+  pointer-events: none; z-index: 1;
+}
+.sh-calendar .sh-goal-line span {
+  position: absolute; right: 0; top: -14px; font-size: 10px; color: var(--muted);
+  background: var(--panel); padding-left: 4px;
+}
+.sh-calendar .sh-week-bars {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr);
+  gap: 8px; height: 100%; align-items: end;
+}
+.sh-calendar .sh-week-col {
+  display: flex; justify-content: center; align-items: flex-end;
+  height: 100%; min-width: 0;
+}
+.sh-calendar .sh-week-track {
+  width: 100%; max-width: 28px; height: 100%; display: flex; align-items: flex-end;
+  background: color-mix(in srgb,var(--line) 42%,transparent); border-radius: 4px 4px 0 0; overflow: hidden;
+}
+.sh-calendar .sh-week-col[data-state="future"] .sh-week-track { opacity: .35; }
+.sh-calendar .sh-week-fill {
+  width: 100%; background: var(--accent); border-radius: 4px 4px 0 0;
+  transition: height 160ms ease;
+}
+.sh-calendar .sh-week-fill[data-met="true"] { background: var(--color-green, var(--accent)); }
+.sh-calendar .sh-week-labels {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr);
+  gap: 8px; margin-top: 5px; font-size: 11px; text-align: center; color: var(--muted);
+}
+.sh-calendar .sh-week-labels span[data-state="current"] { color: var(--accent); font-weight: 700; }
+.sh-calendar .sh-week-labels span[data-state="future"] { opacity: .45; }
+@container shcalendar (max-width: 250px) {
+  .sh-calendar .sh-month strong { flex-basis: 100%; }
+  .sh-calendar .sh-days { gap: 1px; }
+  .sh-calendar .sh-days button small { font-size: 9px; }
+  .sh-calendar .sh-month-stats strong { font-size: 14px; }
+}
+.shakthi-classroom-panel .sh-calendar details[open] > summary { list-style: disclosure-open; }
+
+.workspace-leaf-content[data-type="file-explorer"]:has(.shakthi-classroom-panel.sh-hide-toolbar) .nav-header {
+  display: none;
+}
+body[data-shakthi-font] .mod-root :is(.markdown-preview-view,.markdown-source-view) {
+  --font-text: var(--sh-note-font);
+  font-family: var(--font-text);
+}
+body[data-shakthi-size] .mod-root :is(.markdown-preview-view,.markdown-source-view) {
+  --font-text-size: var(--sh-note-size);
+  font-size: var(--font-text-size);
+}
+.sh-font-preview {
+  padding: 12px 14px; line-height: 1.5; border-radius: 8px;
+  background-color: var(--shakthi-paper-bg,var(--background-primary));
+  background-image: var(--shakthi-paper-pattern);
+  background-size: var(--shakthi-paper-size);
+  color: var(--shakthi-paper-fg,var(--text-normal));
+}
+.sh-font-grid {
+  display: grid; grid-template-columns: repeat(auto-fill,minmax(185px,1fr));
+  gap: 6px; margin: 12px 0; max-height: 260px; overflow-y: auto; padding: 2px;
+}
+.sh-font-grid button {
+  display: block; width: 100%; min-width: 0; height: 34px; min-height: 34px;
+  padding: 0 10px; font-size: 13px; text-align: center;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sh-font-grid button[aria-pressed=true] { outline: 2px solid var(--interactive-accent); outline-offset: -1px; }
+.sh-font-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding-top: 10px; border-top: 1px solid var(--background-modifier-border);
+}
+.sh-font-size { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.sh-font-size input[type=range] { width: 120px; }
+.sh-font-size-val { min-width: 34px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.sh-font-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.shakthi-classroom-panel .sh-calendar .sh-date-heading button[data-calendar=edit-time] {
+  width: 28px; justify-content: center; color: var(--accent);
+}
+
+.shakthi-image-resize {
+  position: fixed;
+  z-index: var(--layer-popover, 30);
+  pointer-events: none;
+  outline: 1px solid var(--interactive-accent);
+  outline-offset: -1px;
+}
+.shakthi-image-resize > button {
+  position: absolute;
+  right: -6px; bottom: -6px;
+  width: 28px; height: 28px; min-height: 0; padding: 0;
+  border: 0; box-shadow: none;
+  background: transparent;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  cursor: nwse-resize;
+}
+.shakthi-image-resize > button::after {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border: 1px solid var(--background-primary);
+  border-radius: 3px;
+  background: var(--interactive-accent);
+  box-shadow: 0 0 0 1px var(--interactive-accent);
+}
+.shakthi-image-resize > output {
+  display: none;
+  position: absolute;
+  right: 24px; bottom: 4px;
+  padding: 2px 6px;
+  white-space: nowrap;
+  font: 12px var(--font-monospace, monospace);
+  color: var(--text-normal);
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+}
+.shakthi-image-resize[data-dragging] > output { display: block; }
+@media print { .shakthi-image-resize { display: none; } }

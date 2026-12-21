@@ -1,0 +1,113 @@
+const { Notice, FuzzySuggestModal } = require('obsidian');
+const { embedVideo } = require('./video-import');
+
+function fileReference(app, memory, source, target) {
+  const file = source.file;
+  if (!file) throw new Error('Open a source file first.');
+  let subpath = '';
+  const type = source.getViewType();
+  if (type === 'pdf' || file.extension === 'pdf') {
+    const page = memory.capturePdfLeafState(source.leaf)?.page;
+    if (page) subpath = '#page=' + Math.floor(page);
+  } else if (type === 'markdown') {
+    const line = source.getMode() === 'preview' ? Math.floor(source.currentMode?.getScroll?.()) : source.editor.getCursor().line;
+    const cache = app.metadataCache.getFileCache(file);
+    const block = Object.values(cache?.blocks || {}).find(b => b.position.start.line <= line && line <= b.position.end.line);
+    const heading = cache?.headings?.filter(h => h.position.start.line <= line).pop();
+    if (block) subpath = '#^' + block.id;
+    else if (heading) subpath = '#' + heading.heading;
+  } else if (type === 'video') {
+    const time = source.contentEl.querySelector('video')?.currentTime;
+    if (Number.isFinite(time)) subpath = '#t=' + Math.floor(time);
+  }
+  const link = app.fileManager.generateMarkdownLink(file, target.file.path, subpath);
+  return link.replace(/^!/, '');
+}
+
+function installReferences(plugin) {
+  const { app, memory } = plugin;
+  const workspace = app.workspace;
+  const label = 'Insert location in study note';
+  const types = ['markdown', 'image', 'pdf', 'video', 'webviewer'];
+  const registered = new Map();
+  const refresh = () => {
+    if (plugin.unloading) return;
+    const views = new Set(types.flatMap(type => workspace.getLeavesOfType(type))
+      .filter(l => !l.isDeferred).map(l => l.view));
+    for (const [view, button] of registered) {
+      if (views.has(view) && button.isConnected) continue;
+      button.remove();
+      registered.delete(view);
+    }
+    for (const view of views) {
+      if (!view?.addAction || registered.has(view)) continue;
+      const button = view.addAction('link', label, () => plugin.insertReference(view));
+      if (view.getViewType?.() === 'webviewer') {
+        view.contentEl?.querySelector('.webviewer-toolbar, .webviewer-header, .webviewer-navbar')?.append(button);
+      }
+      registered.set(view, button);
+    }
+  };
+  workspace.onLayoutReady(refresh);
+  plugin.registerEvent(workspace.on('layout-change', refresh));
+  plugin.registerEvent(workspace.on('active-leaf-change', refresh));
+  plugin.register(() => { for (const button of registered.values()) button.remove(); });
+
+  const withNote = (source, insertInto, prompt) => {
+    const eligible = view => view?.file && view.editor && view.file.path !== source.file?.path &&
+      view.getMode?.() !== 'preview' && view.containerEl.isConnected;
+    const choices = workspace.getLeavesOfType('markdown').map(l => l.view).filter(eligible);
+    const left = memory.leftEditor();
+    const insert = async target => {
+      const file = target.file;
+      const editor = target.editor;
+      const path = file.path;
+      const check = () => {
+        if (plugin.unloading || !eligible(target) || target.file !== file || target.editor !== editor || file.path !== path) {
+          throw new Error('The destination changed. Reopen the study note and try again.');
+        }
+      };
+      const link = await insertInto(target, check);
+      if (!link) return;
+      check();
+      // Keep any selected text intact.
+      editor.replaceRange(link, editor.getCursor('to'));
+      new Notice('Linked in ' + file.basename, 2200);
+    };
+    if (choices.includes(left) && left.containerEl.getClientRects().length) return insert(left);
+    if (choices.length === 1) return insert(choices[0]);
+    if (!choices.length) throw new Error('Open a separate study note in editing mode first.');
+    const picker = new class extends FuzzySuggestModal {
+      getItems() { return choices; }
+      getItemText(view) { return view.file.path; }
+      onChooseItem(view) { plugin.run(() => insert(view)); }
+    }(app);
+    picker.setPlaceholder(prompt);
+    picker.open();
+  };
+  plugin.insertReference = source => plugin.run(async () => {
+    if (source.getViewType?.() === 'webviewer') {
+      source = plugin.webviewManager.readerFor(source);
+      if (!source.ready) throw new Error('Wait for the web page to load.');
+    }
+    return withNote(source, target => source.wv ? memory.webReference(source) : fileReference(app, memory, source, target),
+      'Insert link into which open note?');
+  });
+  plugin.embedVideo = (guest, selection) => plugin.run(() => withNote({}, (target, check) =>
+    embedVideo(app, target.file, guest && { guest, selection }, check, text => new Notice(text)), 'Embed video in which open note?'));
+  plugin.addCommand({
+    id: 'embed-downloaded-video', name: 'Embed downloaded video in study note',
+    callback: () => plugin.embedVideo(),
+  });
+  plugin.addCommand({
+    id: 'insert-location', name: label, hotkeys: [{ modifiers: ['Mod', 'Shift'], key: 'L' }],
+    checkCallback(checking) {
+      const view = workspace.activeLeaf?.view;
+      if (![...types, 'shakthi-web-view'].includes(view?.getViewType())) return false;
+      if (!checking) plugin.insertReference(view);
+      return true;
+    },
+  });
+}
+
+module.exports = { installReferences, fileReference };

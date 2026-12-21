@@ -1,0 +1,123 @@
+/* @settings
+name: shakthi
+id: shakthi-theme
+settings:
+  - id: shakthi-palette
+    title: Background
+    description: Classroom paper overrides the background of notes and canvases. Choose None in Tools to follow the theme.
+    type: class-select
+    allowEmpty: false
+    default: sh-sky
+    options:
+      - label: Sky blue
+        value: sh-sky
+      - label: Sunlight yellow
+        value: sh-sun
+      - label: Light mint
+        value: sh-mint
+      - label: Textured paper
+        value: sh-paper
+      - label: Doodles
+        value: sh-doodle
+*/
+@font-face { font-family: "Space Grotesk"; src: url(SpaceGrotesk-Latin.woff2); font-weight: 600 700; font-display: swap; }
+@font-face { font-family: "Plus Jakarta Sans"; src: url(PlusJakartaSans-Latin.woff2); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url(JetBrainsMono-Latin.woff2); font-weight: 400 600; font-display: swap; }
+
+body.theme-light {
+  color-scheme: light;
+  --sh-bg: #f2f6fb;
+  --sh-panel: #fafdff;
+  --sh-ink: #17304d;
+  --sh-muted: #52667e;
+  --sh-line: #d5dfeb;
+  --sh-edge: #9eb4cc;
+  --sh-accent: #245bb0;
+  --sh-wash: #e3eefe;
+  --sh-on: white;
+}
+body.theme-dark {
+  color-scheme: dark;
+  --sh-bg: #182333;
+  --sh-panel: #202e41;
+  --sh-ink: #edf5ff;
+  --sh-muted: #b9ccde;
+  --sh-line: #394f68;
+  --sh-edge: #728eaa;
+  --sh-accent: #96c3ff;
+  --sh-wash: #233e60;
+  --sh-on: #10243b;
+}
+body.sh-sun {
+  --sh-bg: light-dark(#fff8d6,#302b1b);
+  --sh-panel: light-dark(#fffdf1,#3b3420);
+  --sh-line: light-dark(#e6ddac,#685d36);
+  --sh-edge: light-dark(#b2a46b,#a99b66);
+}
+body.sh-mint {
+  --sh-bg: light-dark(#e1f7ec,#152e29);
+  --sh-panel: light-dark(#f5fffa,#1c3933);
+  --sh-line: light-dark(#bbdfd0,#405f55);
+  --sh-edge: light-dark(#80ab9a,#709b8c);
+}
+body:is(.sh-paper,.sh-doodle) {
+  --sh-bg: light-dark(#f5f2eb,#292723);
+  --sh-panel: light-dark(#fffdf7,#35322e);
+  --sh-line: light-dark(#ded5bf,#5c5343);
+  --sh-edge: light-dark(#b4a47e,#aa9f81);
+  --sh-texture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='144' height='144'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.78' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.17'/%3E%3C/svg%3E");
+}
+body.sh-doodle {
+  --sh-texture: var(--sh-doodles);
+  --sh-size: 464px auto;
+}
+body.theme-dark.sh-doodle {
+  --sh-texture: linear-gradient(#192739ec,#192739ec),var(--sh-doodles);
+}
+body:is(.theme-light,.theme-dark) {
+  --font-interface: "Plus Jakarta Sans",system-ui,sans-serif;
+  --font-monospace: "JetBrains Mono",monospace;
+  --font-monospace-theme: "JetBrains Mono",monospace;
+  --font-interface-theme: "Plus Jakarta Sans",system-ui;
+  --h1-font: "Space Grotesk",system-ui;
+  --h2-font: var(--h1-font);
+  --h3-font: var(--h1-font);
+  --inline-title-font: var(--h1-font);
+  --background-primary: var(--sh-panel);
+  --background-primary-alt: var(--sh-bg);
+  --background-secondary: var(--sh-bg);
+  --background-secondary-alt: var(--sh-panel);
+  --background-modifier-border: var(--sh-line);
+  --background-modifier-border-hover: var(--sh-edge);
+  --background-modifier-hover: var(--sh-wash);
+  --text-normal: var(--sh-ink);
+  --text-muted: var(--sh-muted);
+  --text-faint: var(--sh-muted);
+  --interactive-normal: var(--sh-panel);
+  --interactive-hover: var(--sh-wash);
+  --interactive-accent: var(--sh-accent);
+  --text-accent: var(--sh-accent);
+  --text-on-accent: var(--sh-on);
+  --nav-item-color: var(--sh-ink);
+  --nav-item-background-active: var(--sh-wash);
+  --nav-item-color-active: var(--sh-accent);
+  --tab-background-active: var(--sh-panel);
+  --titlebar-background: var(--sh-bg);
+  --titlebar-background-focused: var(--sh-bg);
+  --ribbon-background: var(--sh-bg);
+  --icon-color: var(--sh-muted);
+  --icon-color-active: var(--sh-accent);
+  --radius-s: 8px;
+  --radius-m: 10px;
+  --input-shadow: none;
+  --input-height: 33px;
+}
+body, button, select, input, .workspace-tab-header { font-family: var(--font-interface); }
+body :is(button:not(.clickable-icon),select.dropdown) { border: 1px solid var(--sh-edge); }
+body button.mod-cta { color: var(--sh-on); border-color: var(--sh-accent); background-color: var(--sh-accent); }
+body :is(.modal-title,.setting-item-heading,.view-header-title) { font-family: "Space Grotesk",system-ui; font-weight: 700; }
+body :is(.workspace-split.mod-sidedock .view-content,.workspace-ribbon,.workspace-tab-header-container,.empty-state,.shakthi-classroom-panel),
+body:is([data-shakthi-paper=none],:not([data-shakthi-paper])) .mod-root :is(.markdown-preview-view,.markdown-source-view,.canvas) {
+  background-image: var(--sh-texture, none);
+  background-size: var(--sh-size, auto);
+}

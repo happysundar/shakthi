@@ -1,0 +1,9 @@
+{
+  "id": "shakthi",
+  "name": "Shakthi",
+  "version": "1.0.0",
+  "minAppVersion": "1.11.0",
+  "description": "Study classrooms for notes, canvases, PDFs, and websites.",
+  "author": "happysundar",
+  "isDesktopOnly": true
+}
