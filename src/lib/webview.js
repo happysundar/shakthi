@@ -6,6 +6,7 @@ const { browserFor } = require('./browser');
 const { NativeReader } = require('./native-reader');
 const { installImageCopy } = require('./image-copy');
 const { attachBrowserExtras } = require('./browser-extras');
+const { sourceInfo } = require('./book-notes');
 
 const VIEW_TYPE_SHAKTHI_WEB = 'shakthi-web-view';
 const LOGIN_COOLDOWN = 45_000;
@@ -535,6 +536,8 @@ class ShakthiWebView extends ItemView {
     this.furthest = this.button(toolbar, 'Jump to furthest position', () =>
       this.plugin.memory?.restoreWebviewState(this.wv, this.websiteEntry(), { useFurthest: true }), 'arrow-down-to-line');
     this.furthest.hidden = true;
+    this.chapterBtn = this.button(toolbar, 'Open or create chapter note', () => this.openCurrentChapterNote(), 'notebook-pen');
+    this.chapterBtn.hidden = true;
     this.addButton = this.button(toolbar, 'Add to classroom', () => this.addBookmark(), 'plus');
     this.addButton.hidden = true;
     this.membership = toolbar.createSpan({
@@ -659,6 +662,45 @@ class ShakthiWebView extends ItemView {
     if (this.closed || this.currentUrl() !== url) return;
     await this.captureProgress();
     this.showFurthest(entry);
+    this.refreshChapterButton(entry, url);
+  }
+
+  refreshChapterButton(entry = this.websiteEntry(), url = this.currentUrl()) {
+    if (!this.chapterBtn) return;
+    const bookNotes = this.plugin.bookNotes;
+    const room = this.plugin.getActiveClassroom?.();
+    if (!bookNotes || !room || !entry || !url || isAuthUrl(url)) {
+      this.chapterBtn.hidden = true;
+      return;
+    }
+    let source;
+    try { source = sourceInfo(entry); } catch { this.chapterBtn.hidden = true; return; }
+    const folder = bookNotes.folder(source);
+    if (!folder) {
+      this.chapterBtn.hidden = true;
+      return;
+    }
+    const suggested = bookNotes.suggestedChapterTitle(url, this.wv?.getTitle?.() || '', source.name);
+    const match = bookNotes.matchChapterNote(folder, suggested, url);
+    const label = match ? `Open note: ${match.basename}` : `Create chapter note${suggested ? ': ' + suggested : ''}`;
+    this.chapterBtn.title = label;
+    this.chapterBtn.setAttribute('aria-label', label);
+    this.chapterBtn.hidden = false;
+  }
+
+  async openCurrentChapterNote() {
+    const bookNotes = this.plugin.bookNotes;
+    const room = this.plugin.getActiveClassroom?.();
+    const entry = this.websiteEntry();
+    const url = this.currentUrl();
+    if (!bookNotes || !room || !entry) return;
+    const source = sourceInfo(entry);
+    const folder = bookNotes.folder(source);
+    if (!folder) return this.plugin.explorer?.promptBookNotes(room, entry, true);
+    const suggested = bookNotes.suggestedChapterTitle(url, this.wv?.getTitle?.() || '', source.name);
+    const match = bookNotes.matchChapterNote(folder, suggested, url);
+    if (match) return this.plugin.layout.openNoteOrCanvasInLeftPane(match.path);
+    return this.plugin.explorer?.promptBookNotes(room, entry, true, suggested || '');
   }
 
   async tryLogin() {
@@ -844,6 +886,7 @@ class WebviewManager {
     const label = 'Add to classroom';
     const buttons = new Map();
     const switches = new Map();
+    const chapterButtons = new Map();
     const imageMenus = new Map();
     const supported = view => Boolean(view?.file?.path) ||
       ['webviewer', VIEW_TYPE_SHAKTHI_WEB].includes(view?.getViewType?.());
@@ -871,6 +914,8 @@ class WebviewManager {
         buttons.delete(view);
         switches.get(view)?.remove();
         switches.delete(view);
+        chapterButtons.get(view)?.remove();
+        chapterButtons.delete(view);
       }
       for (const view of views) {
         if (buttons.has(view) || !view.addAction) continue;
@@ -878,13 +923,22 @@ class WebviewManager {
         const toolbar = view.getViewType() === 'webviewer' &&
           view.contentEl?.querySelector('.webviewer-toolbar, .webviewer-header, .webviewer-navbar');
         if (toolbar) {
+          const chBtn = view.addAction('notebook-pen', 'Open or create chapter note',
+            () => plugin.run(() => this.openNativeChapterNote(view)));
+          chBtn.hidden = true;
+          toolbar.append(chBtn);
+          chapterButtons.set(view, chBtn);
           toolbar.append(button);
           const other = view.addAction('arrow-left-right', 'Open in Shakthi Browser',
             () => plugin.run(() => this.switchBrowser(view)));
           toolbar.append(other);
           switches.set(view, other);
+          this.refreshNativeChapterButton(view, chBtn);
         }
         buttons.set(view, button);
+      }
+      for (const [view, chBtn] of chapterButtons) {
+        this.refreshNativeChapterButton(view, chBtn);
       }
     };
     workspace.onLayoutReady(sync);
@@ -893,10 +947,11 @@ class WebviewManager {
     plugin.registerEvent(workspace.on('file-open', sync));
     plugin.register(() => {
       for (const stop of imageMenus.values()) stop();
-      for (const button of [...buttons.values(), ...switches.values()]) button.remove();
+      for (const button of [...buttons.values(), ...switches.values(), ...chapterButtons.values()]) button.remove();
     });
     if (plugin.registerInterval) plugin.registerInterval(setInterval(() => {
       const active = workspace.activeLeaf?.view;
+      for (const [view, chBtn] of chapterButtons) this.refreshNativeChapterButton(view, chBtn);
       for (const [view, reader] of this.native) {
         if (reader.closed || reader.state.classroomId !== plugin.store.data.activeClassroomId) continue;
         if (active === view || reader.videoPlaying || reader.pendingRestore) {
@@ -964,6 +1019,54 @@ class WebviewManager {
   releaseNative(view) {
     this.native.get(view)?.dispose();
     this.native.delete(view);
+  }
+
+  refreshNativeChapterButton(view, chBtn) {
+    if (!chBtn) return;
+    const bookNotes = this.plugin.bookNotes;
+    const room = this.plugin.getActiveClassroom?.();
+    if (!bookNotes || !room || view?.getViewType?.() !== 'webviewer') {
+      chBtn.hidden = true;
+      return;
+    }
+    const reader = this.readerFor(view);
+    const entry = reader?.websiteEntry?.();
+    const url = reader?.currentUrl?.();
+    if (!entry || !url || isAuthUrl(url)) {
+      chBtn.hidden = true;
+      return;
+    }
+    let source;
+    try { source = sourceInfo(entry); } catch { chBtn.hidden = true; return; }
+    const folder = bookNotes.folder(source);
+    if (!folder) {
+      chBtn.hidden = true;
+      return;
+    }
+    const title = reader?.wv?.getTitle?.() || view.getDisplayText?.() || '';
+    const suggested = bookNotes.suggestedChapterTitle(url, title, source.name);
+    const match = bookNotes.matchChapterNote(folder, suggested, url);
+    const label = match ? `Open note: ${match.basename}` : `Create chapter note${suggested ? ': ' + suggested : ''}`;
+    chBtn.title = label;
+    chBtn.setAttribute?.('aria-label', label);
+    chBtn.hidden = false;
+  }
+
+  async openNativeChapterNote(view) {
+    const bookNotes = this.plugin.bookNotes;
+    const room = this.plugin.getActiveClassroom?.();
+    const reader = this.readerFor(view);
+    const entry = reader?.websiteEntry?.();
+    const url = reader?.currentUrl?.();
+    if (!bookNotes || !room || !entry) return;
+    const source = sourceInfo(entry);
+    const folder = bookNotes.folder(source);
+    if (!folder) return this.plugin.explorer?.promptBookNotes(room, entry, true);
+    const title = reader?.wv?.getTitle?.() || view.getDisplayText?.() || '';
+    const suggested = bookNotes.suggestedChapterTitle(url, title, source.name);
+    const match = bookNotes.matchChapterNote(folder, suggested, url);
+    if (match) return this.plugin.layout.openNoteOrCanvasInLeftPane(match.path);
+    return this.plugin.explorer?.promptBookNotes(room, entry, true, suggested || '');
   }
 
   async reopenBookmark(room, site, original) {

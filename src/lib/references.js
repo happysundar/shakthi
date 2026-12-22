@@ -1,5 +1,6 @@
 const { Notice, FuzzySuggestModal } = require('obsidian');
 const { embedVideo } = require('./video-import');
+const { captureFigureBytes } = require('./image-copy');
 
 function fileReference(app, memory, source, target) {
   const file = source.file;
@@ -22,6 +23,14 @@ function fileReference(app, memory, source, target) {
   }
   const link = app.fileManager.generateMarkdownLink(file, target.file.path, subpath);
   return link.replace(/^!/, '');
+}
+
+function formatBlockquote(text, link) {
+  const cleaned = String(text || '').replace(/\r\n/g, '\n').trim();
+  if (!cleaned) return '';
+  const lines = cleaned.split('\n').map(line => '> ' + line.trimEnd()).join('\n');
+  const cite = link ? `\n> — ${link}` : '';
+  return `\n${lines}${cite}\n\n`;
 }
 
 function installReferences(plugin) {
@@ -53,8 +62,8 @@ function installReferences(plugin) {
   plugin.registerEvent(workspace.on('active-leaf-change', refresh));
   plugin.register(() => { for (const button of registered.values()) button.remove(); });
 
-  const withNote = (source, insertInto, prompt) => {
-    const eligible = view => view?.file && view.editor && view.file.path !== source.file?.path &&
+  const withNote = (source, insertInto, prompt, noticePrefix = 'Linked in ') => {
+    const eligible = view => view?.file && view.editor && view.file.path !== source?.file?.path &&
       view.getMode?.() !== 'preview' && view.containerEl.isConnected;
     const choices = workspace.getLeavesOfType('markdown').map(l => l.view).filter(eligible);
     const left = memory.leftEditor();
@@ -72,7 +81,7 @@ function installReferences(plugin) {
       check();
       // Keep any selected text intact.
       editor.replaceRange(link, editor.getCursor('to'));
-      new Notice('Linked in ' + file.basename, 2200);
+      new Notice(noticePrefix + file.basename, 2200);
     };
     if (choices.includes(left) && left.containerEl.getClientRects().length) return insert(left);
     if (choices.length === 1) return insert(choices[0]);
@@ -85,6 +94,7 @@ function installReferences(plugin) {
     picker.setPlaceholder(prompt);
     picker.open();
   };
+
   plugin.insertReference = source => plugin.run(async () => {
     if (source.getViewType?.() === 'webviewer') {
       source = plugin.webviewManager.readerFor(source);
@@ -93,6 +103,34 @@ function installReferences(plugin) {
     return withNote(source, target => source.wv ? memory.webReference(source) : fileReference(app, memory, source, target),
       'Insert link into which open note?');
   });
+
+  plugin.quoteSelection = (source, text) => plugin.run(async () => {
+    const clean = String(text || '').trim();
+    if (!clean) throw new Error('Select text to quote first.');
+    if (source?.getViewType?.() === 'webviewer') {
+      source = plugin.webviewManager.readerFor(source);
+    }
+    return withNote(source || {}, async target => {
+      let ref = '';
+      try {
+        if (source?.wv) ref = await memory.webReference(source);
+        else if (source?.file) ref = fileReference(app, memory, source, target);
+      } catch { /* Quote text even if link resolution fails. */ }
+      return formatBlockquote(clean, ref);
+    }, 'Quote selection into which open note?', 'Quoted in ');
+  });
+
+  plugin.insertFigure = (guest, hit) => plugin.run(() => withNote({}, async (target, check) => {
+    let electron = null;
+    try { electron = require('electron'); } catch {}
+    const bytes = await captureFigureBytes(guest, hit, electron);
+    check();
+    const path = await memory.writeVideoImage(target.file, bytes);
+    check();
+    const caption = hit?.caption ? `\n*${String(hit.caption).replace(/[*_\r\n]+/g, ' ').trim()}*` : '';
+    return `\n![[${path}|450]]${caption}\n`;
+  }, 'Insert image into which open note?', 'Inserted image in '));
+
   plugin.embedVideo = (guest, selection) => plugin.run(() => withNote({}, (target, check) =>
     embedVideo(app, target.file, guest && { guest, selection }, check, text => new Notice(text)), 'Embed video in which open note?'));
   plugin.addCommand({
@@ -110,4 +148,4 @@ function installReferences(plugin) {
   });
 }
 
-module.exports = { installReferences, fileReference };
+module.exports = { installReferences, fileReference, formatBlockquote };

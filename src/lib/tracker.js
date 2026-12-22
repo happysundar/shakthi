@@ -299,9 +299,63 @@ class StudyTracker {
     };
     checkbox.onchange = () => editGoal('completedDate', checkbox.checked ? localDateKey(new Date()) : null);
     input.onchange = () => editGoal('text', input.value);
+    badge.title = 'Click or right-click to set daily target minutes';
+    badge.style.cursor = 'pointer';
+    const promptTarget = event => {
+      event?.preventDefault?.();
+      event?.stopPropagation?.();
+      this.promptTargetMinutes(classroom, element.ownerDocument);
+    };
+    badge.onclick = promptTarget;
+    badge.oncontextmenu = promptTarget;
     this.bars.add(bar);
     this.updateBar(bar, localDateKey(new Date()), this.isStudying());
     return element;
+  }
+
+  promptTargetMinutes(classroom, doc = globalThis.document) {
+    const current = this.plugin.store.getClassroom(classroom.id);
+    if (!current) return;
+    let Modal;
+    try { ({ Modal } = require('obsidian')); } catch {}
+    const saveTarget = val => {
+      const minutes = Math.max(0, Math.min(1440, Math.floor(Number(val)) || 0));
+      current.dailyGoal ||= { text: '', targetMinutes: 0, completedDate: null };
+      current.dailyGoal.targetMinutes = minutes;
+      const today = localDateKey(new Date());
+      const goal = current.dailyGoal;
+      this.dayEntry(today, current).goal = { text: goal.text, target: goal.targetMinutes, complete: goal.completedDate === today };
+      for (const bar of this.bars) {
+        if (bar.classroomId === current.id) this.updateBar(bar, today, this.isStudying());
+      }
+      this.flush();
+    };
+    if (typeof Modal === 'function' && this.plugin.app) {
+      const modal = new Modal(this.plugin.app);
+      modal.setTitle('Daily study target (minutes)');
+      const form = modal.contentEl.createEl('form');
+      const input = form.createEl('input', {
+        attr: { type: 'number', min: '0', max: '1440', value: String(current.dailyGoal?.targetMinutes ?? 45), 'aria-label': 'Daily target minutes' },
+      });
+      input.style.cssText = 'width:100%;margin-bottom:12px';
+      const actions = form.createDiv({ cls: 'modal-button-container' });
+      actions.createEl('button', { text: 'Cancel', attr: { type: 'button' } }).onclick = () => modal.close();
+      actions.createEl('button', { text: 'Save', cls: 'mod-cta', attr: { type: 'submit' } });
+      form.onsubmit = event => {
+        event.preventDefault();
+        saveTarget(input.value);
+        modal.close();
+      };
+      modal.open();
+      input.focus();
+      input.select();
+      return;
+    }
+    const promptFn = doc?.defaultView?.prompt ?? globalThis.prompt;
+    if (promptFn) {
+      const ans = promptFn('Daily study target in minutes:', String(current.dailyGoal?.targetMinutes ?? 45));
+      if (ans !== null) saveTarget(ans);
+    }
   }
 
   updateBar(bar, dateKey, studying) {

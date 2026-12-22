@@ -60,7 +60,7 @@ function selectParagraph(event, scope, pdf) {
   return true;
 }
 
-// These helpers also run in the guest document. Never send the selected text to the host.
+// These helpers also run in the guest document.
 function selectedRange(scope) {
   const selection = document.getSelection();
   if (!selection?.rangeCount || selection.isCollapsed ||
@@ -73,7 +73,7 @@ function selectedRange(scope) {
   return range;
 }
 
-function selectionControls(getRange, speak, label, icon) {
+function selectionControls(getRange, speak, label, icon, quoteFn, quoteLabel, quoteIcon) {
   const controller = new AbortController();
   const on = (type, fn) => window.addEventListener(type, fn, { capture: true, signal: controller.signal });
   let panel, anchor, previous, dragging = false;
@@ -98,11 +98,11 @@ function selectionControls(getRange, speak, label, icon) {
     const source = previous = document.activeElement;
     panel = document.createElement('div');
     panel.className = 'shakthi-speech';
-    panel.style.cssText = `all:initial;position:fixed;z-index:2147483647;display:grid;
+    panel.style.cssText = `all:initial;position:fixed;z-index:2147483647;display:${event ? 'grid' : 'inline-flex'};
       color-scheme:light dark;background:var(--background-primary,Canvas);color:var(--text-normal,CanvasText);
       border:1px solid var(--background-modifier-border,GrayText);border-radius:7px;
       box-shadow:0 2px 8px #0002;max-width:calc(100vw - 10px);overflow:hidden`;
-    function action(name, run) {
+    function action(name, svgMarkup, run) {
       const button = document.createElement('button');
       button.type = 'button';
       button.title = name;
@@ -110,8 +110,8 @@ function selectionControls(getRange, speak, label, icon) {
       button.style.cssText = `all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;
         justify-content:${event ? 'start' : 'center'};min-height:30px;cursor:pointer;
         font:13px var(--font-interface,system-ui);${event ? 'padding:4px 10px' : 'width:30px'}`;
-      if (name === label) {
-        const svg = new DOMParser().parseFromString(icon, 'image/svg+xml').documentElement;
+      if (svgMarkup) {
+        const svg = new DOMParser().parseFromString(svgMarkup, 'image/svg+xml').documentElement;
         svg.setAttribute('width', '16');
         svg.setAttribute('height', '16');
         svg.setAttribute('aria-hidden', 'true');
@@ -129,20 +129,22 @@ function selectionControls(getRange, speak, label, icon) {
       button.onclick = e => {
         if (!e.isTrusted || !document.hasFocus()) return;
         e.stopPropagation();
+        const text = saved.toString().trim();
         close();
-        if (!saved.startContainer.isConnected || saved.collapsed) return;
+        if (!saved.startContainer.isConnected || saved.collapsed || !text) return;
         source?.focus({ preventScroll: true });
         const selection = document.getSelection();
         selection.removeAllRanges();
         selection.addRange(saved);
-        if (getRange()) run();
+        if (getRange()) run(text);
       };
       panel.append(button);
     }
-    action(label, speak);
-    if (event) action('Copy', () => document.execCommand('copy'));
+    action(label, icon, () => speak());
+    if (quoteFn && quoteLabel) action(quoteLabel, quoteIcon, text => quoteFn(text));
+    if (event) action('Copy', '', () => document.execCommand('copy'));
     document.body.append(panel);
-    const x = event ? event.clientX : rect.right - 32;
+    const x = event ? event.clientX : rect.right - panel.offsetWidth;
     const y = event ? event.clientY : rect.top >= 42 ? rect.top - 38 : rect.bottom + 6;
     panel.style.left = Math.max(4, Math.min(x, innerWidth - panel.offsetWidth - 4)) + 'px';
     panel.style.top = Math.max(4, Math.min(y, innerHeight - panel.offsetHeight - 4)) + 'px';
@@ -173,10 +175,11 @@ function selectionControls(getRange, speak, label, icon) {
       close();
       source?.focus({ preventScroll: true });
     }
-    else if (panel.contains(e.target) && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+    else if (panel.contains(e.target) && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
+      const prevKey = e.key === 'ArrowUp' || e.key === 'ArrowLeft';
       const next = e.key === 'Home' ? panel.firstChild : e.key === 'End' ? panel.lastChild :
-        e.target.nextElementSibling || panel.firstChild;
+        prevKey ? (e.target.previousElementSibling || panel.lastChild) : (e.target.nextElementSibling || panel.firstChild);
       next.focus({ preventScroll: true });
     }
   });
@@ -186,17 +189,25 @@ function selectionControls(getRange, speak, label, icon) {
   return () => { controller.abort(); close(); };
 }
 
-function waitForClick(select, controls, getRange, label, icon) {
+function waitForClick(select, controls, getRange, label, icon, quoteLabel, quoteIcon) {
   window.__shakthiStopSpeechClick?.();
   return new Promise(resolve => {
-    const finish = clicked => {
+    const finish = result => {
       dispose();
       window.removeEventListener('click', click, true);
       delete window.__shakthiStopSpeechClick;
-      resolve(clicked);
+      resolve(result);
     };
     const click = event => { if (select(event)) finish(true); };
-    const dispose = controls(getRange, () => finish(true), label, icon);
+    const dispose = controls(
+      getRange,
+      () => finish(true),
+      label,
+      icon,
+      quoteLabel ? text => finish({ action: 'quote', text: String(text || '').slice(0, 8000) }) : null,
+      quoteLabel,
+      quoteIcon,
+    );
     window.__shakthiStopSpeechClick = () => finish(false);
     window.addEventListener('click', click, true);
   });
@@ -224,12 +235,22 @@ function installSpeechify(plugin) {
   const attached = new Map();
   const actions = new Map();
   const label = 'Read aloud with Speechify';
-  const icon = new XMLSerializer().serializeToString(getIcon('volume-2'));
+  const quoteLabel = 'Quote in study note';
+  const serializeIcon = name => {
+    const el = getIcon(name);
+    return el ? new XMLSerializer().serializeToString(el) : '<svg xmlns="http://www.w3.org/2000/svg"/>';
+  };
+  const icon = serializeIcon('volume-2');
+  const quoteIcon = serializeIcon('quote');
   const markdown = '.markdown-reading-view, .markdown-preview-view';
   const scope = `${markdown}, .textLayer, .lumen-text-layer, .pdfViewer, .lumen-page`;
-  const script = `(${waitForClick})(${selectParagraph},${selectionControls},${selectedRange},${JSON.stringify(label)},${JSON.stringify(icon)})`;
+  const script = `(${waitForClick})(${selectParagraph},${selectionControls},${selectedRange},${JSON.stringify(label)},${JSON.stringify(icon)},${JSON.stringify(quoteLabel)},${JSON.stringify(quoteIcon)})`;
   const speak = () => plugin.run(() => play());
-  const dispose = selectionControls(() => selectedRange(scope), speak, label, icon);
+  const quoteHost = text => {
+    const view = workspace.activeLeaf?.view;
+    if (view && plugin.quoteSelection) plugin.quoteSelection(view, text);
+  };
+  const dispose = selectionControls(() => selectedRange(scope), speak, label, icon, quoteHost, quoteLabel, quoteIcon);
   const onClick = event => {
     if (selectParagraph(event, markdown, pdfParagraph)) speak();
   };
@@ -301,10 +322,16 @@ function installSpeechify(plugin) {
         if (attached.has(guest)) continue;
         let lastClick = 0;
         const listen = async () => {
-          let clicked;
-          try { clicked = await guest.executeJavaScript(script); }
+          let result;
+          try { result = await guest.executeJavaScript(script); }
           catch { return; } // A new document re-arms on dom-ready.
-          if (clicked !== true || attached.get(guest) !== listen || plugin.unloading) return;
+          if (!result || attached.get(guest) !== listen || plugin.unloading) return;
+          if (result && typeof result === 'object' && result.action === 'quote') {
+            void listen();
+            if (guest.isConnected && plugin.quoteSelection) plugin.quoteSelection(view, result.text);
+            return;
+          }
+          if (result !== true) return;
           const now = Date.now();
           if (now - lastClick < 400) {
             setTimeout(() => { if (attached.get(guest) === listen) void listen(); }, 400);

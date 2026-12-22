@@ -30,6 +30,25 @@ function waitForFigure() {
       event.stopImmediatePropagation();
       window.__shakthiFigure = new WeakRef(image || figure);
       const hit = { x, y, left, top, width, height, direct: event.target.matches('img') };
+      const animContainer = figure.closest?.('.browsable-animation-v2, .has-browsable-animation, .figure-container');
+      if (animContainer) {
+        const figTitle = animContainer.querySelector('h5, figcaption')?.textContent?.trim();
+        const steps = [...animContainer.querySelectorAll('button._step')];
+        let stepIdx = steps.findIndex(btn =>
+          btn.matches('._active, ._current, [aria-current="true"], [aria-pressed="true"]') ||
+          /active|current|playing/i.test(btn.className));
+        if (stepIdx < 0) {
+          stepIdx = steps.findLastIndex(btn => {
+            const fill = btn.previousElementSibling;
+            return fill?.classList?.contains('_fill') && parseFloat(fill.style?.width || '0') > 0;
+          });
+        }
+        const stepBtn = stepIdx >= 0 ? steps[stepIdx] : null;
+        const stepTitle = stepBtn?.title || stepBtn?.getAttribute('aria-label') || '';
+        const caption = [figTitle, stepTitle ? (stepIdx >= 0 ? `Step ${stepIdx + 1}: ${stepTitle}` : stepTitle) : '']
+          .filter(Boolean).join(' · ');
+        if (caption) hit.caption = caption.slice(0, 240);
+      }
       if (video) {
         hit.video = true;
         if (thumbnail) hit.thumbnail = true;
@@ -57,6 +76,25 @@ function figurePng() {
     canvas.getContext('2d').drawImage(el, 0, 0);
     return canvas.toDataURL('image/png');
   } catch { return ''; } // Cross-origin images can still be copied from the rendered page.
+}
+
+async function captureFigureBytes(guest, hit, electron) {
+  const { left, top, width, height } = hit;
+  const png = await guest.executeJavaScript(`(${figurePng})()`);
+  if (png == null) throw Error('The image changed. Right-click it again.');
+  if (png) {
+    const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(png);
+    if (m) return Buffer.from(m[1], 'base64');
+    if (electron?.nativeImage) {
+      const img = electron.nativeImage.createFromDataURL(png);
+      if (!img.isEmpty()) return img.toPNG();
+    }
+  }
+  const captured = await guest.capturePage?.({ x: left, y: top, width, height });
+  if (captured && !captured.isEmpty?.()) {
+    if (typeof captured.toPNG === 'function') return captured.toPNG();
+  }
+  throw Error('Could not capture this image.');
 }
 
 async function copyFigure(guest, hit, electron) {
@@ -101,6 +139,11 @@ function installImageCopy(guest, plugin) {
         await copyFigure(guest, hit, require('electron'));
         new Notice('Image copied', 1500);
       })));
+      if (plugin.insertFigure) {
+        menu.addItem(item => item.setTitle('Insert image into study note').setIcon('image-plus').onClick(() => {
+          if (active()) plugin.insertFigure(guest, hit);
+        }));
+      }
     }
     menu.showAtPosition({ x: bounds.left + hit.x, y: bounds.top + hit.y });
     void listen();
@@ -120,4 +163,4 @@ function installImageCopy(guest, plugin) {
   };
 }
 
-module.exports = { installImageCopy, waitForFigure, figurePng, copyFigure };
+module.exports = { installImageCopy, waitForFigure, figurePng, copyFigure, captureFigureBytes };

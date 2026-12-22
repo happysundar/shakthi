@@ -1,6 +1,7 @@
 /* The native vault stays available through Vault. */
 .nav-files-container.shakthi-hide-native-tree > div,
 .nav-files-container.shakthi-hide-native-tree > .tree-item.mod-root { display: none !important; }
+.shakthi-classroom-panel[hidden] { display: none !important; }
 
 .shakthi-classroom-panel {
   --bg: var(--sh-bg, var(--background-secondary));
@@ -42,9 +43,9 @@
   border-bottom: 1px solid var(--line);
 }
 .shakthi-classroom-panel .sh-heading > button.sh-brand {
-  font: 700 21px/1.25 "Space Grotesk", var(--font-interface);
+  font: 700 19px/1.2 "Space Grotesk", var(--font-interface);
   letter-spacing: -.5px;
-  padding: 2px 6px 2px 2px;
+  padding: 2px 4px 2px 2px;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -97,6 +98,10 @@
 }
 .shakthi-classroom-panel button.sh-class-choice.sh-archived {
   opacity: 0.78;
+}
+.shakthi-classroom-panel button.sh-class-choice.sh-drag-over {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
 }
 .shakthi-classroom-panel .sh-archived-list > button.sh-class-choice .sh-arrow { margin-left: auto; }
 .shakthi-classroom-panel [data-tone=book] { --tone: light-dark(#a2442c, #ffad96); }
@@ -341,9 +346,13 @@
 }
 
 .shakthi-classroom-panel { padding-bottom: 12px; }
-.shakthi-classroom-panel .sh-heading { justify-content: flex-start; }
-.shakthi-classroom-panel .sh-shortcuts { display: flex; align-items: center; flex: 1 0 auto; gap: 3px; }
-.shakthi-classroom-panel .sh-shortcuts button,
+.shakthi-classroom-panel .sh-heading { justify-content: flex-start; gap: 4px; }
+.shakthi-classroom-panel .sh-shortcuts { display: flex; align-items: center; flex: 1 1 auto; gap: 2px; min-width: 0; }
+.shakthi-classroom-panel .sh-shortcuts button {
+  flex: 0 0 28px; width: 28px; height: 28px; min-height: 28px; padding: 0;
+  justify-content: center; border: none; border-radius: 6px; box-shadow: none;
+  background: transparent; color: var(--sh-ink,var(--text-normal)); cursor: pointer;
+}
 .shakthi-browser-toolbar button.clickable-icon:not([hidden]) {
   flex: 0 0 32px; width: 32px; height: 32px; min-height: 32px; padding: 0;
   justify-content: center; border: none; border-radius: 6px; box-shadow: none;

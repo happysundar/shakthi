@@ -1,5 +1,26 @@
 // Lucide icon, tone, and optional pasted cover image per classroom.
 const TONES = ['book', 'course', 'video', 'notes', 'folder'];
+const TONE_LABELS = {
+  book: 'Rust (Book)',
+  course: 'Teal (Course)',
+  video: 'Violet (Video)',
+  notes: 'Amber (Notes)',
+  folder: 'Blue (Topic)',
+};
+const ICON_CHOICES = [
+  ['book-open', 'Book'],
+  ['graduation-cap', 'Course'],
+  ['bot', 'Agents / Bot'],
+  ['brain', 'AI / Brain'],
+  ['database', 'Database'],
+  ['message-square-text', 'Context / Chat'],
+  ['code-2', 'Code'],
+  ['cpu', 'Systems / CPU'],
+  ['layers', 'Architecture'],
+  ['terminal', 'Terminal'],
+  ['sparkles', 'Sparkles'],
+  ['flower-2', 'Lotus'],
+];
 const SUGGESTED = [
   [/database|data|sql/i, 'database', 'book'],
   [/learn|course|study/i, 'graduation-cap', 'course'],
@@ -53,4 +74,13 @@ function readClipboardCover(electron = require('electron')) {
   return shrinkNativeImage(electron.clipboard?.readImage?.());
 }
 
-module.exports = { classroomStyle, suggestedStyle, validCover, shrinkNativeImage, readClipboardCover, TONES };
+module.exports = {
+  classroomStyle,
+  suggestedStyle,
+  validCover,
+  shrinkNativeImage,
+  readClipboardCover,
+  TONES,
+  TONE_LABELS,
+  ICON_CHOICES,
+};

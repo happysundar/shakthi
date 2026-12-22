@@ -5,7 +5,7 @@ const { renderBookBranch } = require('./book-branch');
 const { fields, isDone, activeMaterials, editMaterial, excluded } = require('./materials');
 const { Menu, Notice, Modal, Setting, setIcon, FuzzySuggestModal } = require('obsidian');
 const { normalizeClassroom } = require('./store');
-const { classroomStyle, readClipboardCover } = require('./classroom-style');
+const { classroomStyle, readClipboardCover, TONES, TONE_LABELS, ICON_CHOICES } = require('./classroom-style');
 const { randomUUID } = require('node:crypto');
 
 // 100x100 viewBox SVG inner content for Obsidian addIcon('shakthi-trident', ...)
@@ -63,6 +63,7 @@ function collectFolderFiles(vault, folderPath) {
 class ExplorerManager {
   constructor(plugin) {
     this.plugin = plugin;
+    this.hidden = false;
     this.peekAllFiles = false;
     this.openFolders = new Set();
     this.expandedBooks = new Set();
@@ -85,6 +86,12 @@ class ExplorerManager {
     const [leaf] = workspace.getLeavesOfType('file-explorer');
     if (!leaf) return new Notice('Enable Files in Obsidian’s core plugins to open Shakthi.');
     await workspace.revealLeaf(leaf);
+    if (this.page === 'classrooms' && !this.hidden && !this.plugin.getActiveClassroom?.()) {
+      this.hidden = true;
+      this.refresh(true);
+      return;
+    }
+    this.hidden = false;
     this.page = 'classrooms';
     this.peekAllFiles = false;
     this.refresh(true);
@@ -93,12 +100,21 @@ class ExplorerManager {
     panel?.querySelector('[aria-current="true"], .sh-class-choice')?.focus();
   }
 
+  async exitShakthi() {
+    if (this.plugin.getActiveClassroom?.()) await this.plugin.layout.exitClassroom();
+    this.hidden = true;
+    this.page = null;
+    this.peekAllFiles = false;
+    this.refresh(true);
+  }
+
   refresh(force = false) {
     if (this.plugin.unloading) return;
     const { app, store } = this.plugin;
     for (const view of this.plugin.webviewManager.views) view.refreshMembership();
     const classroom = store.getClassroom(store.data.activeClassroomId);
     if (classroom?.id !== this.previousId) {
+      if (classroom) this.hidden = false;
       this.peekAllFiles = false;
       this.page = null;
       this.selectedDate = null;
@@ -108,8 +124,8 @@ class ExplorerManager {
     }
     this.previousId = classroom?.id;
 
-    // Keep the native explorer available in Vault mode.
-    const hideNativeVaultTree = Boolean(classroom && !this.peekAllFiles);
+    // Keep the native explorer available in Vault mode or when Shakthi is closed.
+    const hideNativeVaultTree = Boolean(!this.hidden && classroom && !this.peekAllFiles);
     const views = new Set(app.workspace.getLeavesOfType('file-explorer')
       .filter(leaf => !leaf.isDeferred).map(leaf => leaf.view));
     for (const view of this.views.keys()) {
@@ -120,8 +136,10 @@ class ExplorerManager {
       if (attached) this.attach(view);
       const entry = this.views.get(view);
       entry.container.classList.toggle('shakthi-hide-native-tree', hideNativeVaultTree);
+      entry.panel.hidden = Boolean(this.hidden);
+      if (this.hidden) continue;
       const panelKey = JSON.stringify([
-        store.data.classrooms.map(({ id, name }) => [id, name]),
+        store.data.classrooms.map(({ id, name, icon, tone, cover, archived }) => [id, name, icon, tone, cover?.length || 0, archived]),
         classroom?.id, Boolean(classroom?.manualLayout), this.peekAllFiles, classroom?.paperPreset, classroom?.paperOverlayOnReader,
         classroom?.websites.map(({ id, title, url, videoTime, browser }) => [id, title, url, videoTime, browser]),
         classroom?.pdfPaths, classroom?.pdfStates, classroom?.canvasPaths, classroom?.notePaths, classroom?.folderPaths,
@@ -205,8 +223,19 @@ class ExplorerManager {
     calendar.setAttribute('aria-pressed', String(activity));
     const tools = shortcut('tools', 'sliders-horizontal', 'Tools');
     this.renderTools(panel, tools, classroom, action);
+    if (classroom) {
+      const saveBtn = shortcut('save-layout', 'save', 'Save layout', async () => {
+        saveBtn.disabled = true;
+        try {
+          await layout.saveLayout(classroom.id);
+          new Notice('Saved layout for ' + classroom.name);
+        } finally {
+          saveBtn.disabled = false;
+        }
+      });
+    }
     shortcut('new', 'plus', 'New classroom', () => this.promptNewClassroom());
-    if (classroom) shortcut('exit', 'log-out', 'Exit classroom', () => layout.exitClassroom());
+    shortcut('exit', classroom ? 'log-out' : 'x', classroom ? 'Exit classroom' : 'Close Shakthi', () => this.exitShakthi());
     if (this.page === 'logs') {
       const line = panel.createDiv({ cls: 'sh-count' });
       line.createEl('strong', { text: 'Logs' });
@@ -221,9 +250,9 @@ class ExplorerManager {
       action(panel, 'choose', 'library', 'Classrooms', () => show('classrooms'));
       return;
     }
+    const activeRooms = (store?.data?.classrooms || []).filter(room => !room.archived);
     if (!classroom || this.page === 'classrooms') {
       panel.createEl('strong', { text: 'Classrooms' });
-      const activeRooms = store.data.classrooms.filter(room => !room.archived);
       const archivedRooms = store.data.classrooms.filter(room => room.archived);
       const renderRoomRow = (parent, room) => {
         const active = room.id === classroom?.id;
@@ -247,35 +276,32 @@ class ExplorerManager {
           this.page = null;
           this.refresh(true);
         });
-        choice.oncontextmenu = event => {
+        if (!room.archived) {
+          choice.draggable = true;
+          choice.ondragstart = event => {
+            this.draggedRoomId = room.id;
+            event.dataTransfer?.setData('text/plain', room.id);
+          };
+          choice.ondragover = event => {
+            if (!this.draggedRoomId || this.draggedRoomId === room.id) return;
+            event.preventDefault();
+            choice.addClass('sh-drag-over');
+          };
+          choice.ondragleave = () => choice.removeClass?.('sh-drag-over');
+          choice.ondrop = event => {
+            event.preventDefault();
+            choice.removeClass?.('sh-drag-over');
+            const fromId = this.draggedRoomId;
+            this.draggedRoomId = null;
+            if (fromId && fromId !== room.id) this.run(() => this.reorderClassroomTo(fromId, room.id));
+          };
+          choice.ondragend = () => { this.draggedRoomId = null; choice.removeClass?.('sh-drag-over'); };
+        }
+        choice.oncontextmenu = event => this.openClassroomMenu(event, room, activeRooms, choice.ownerDocument);
+        choice.onpaste = event => {
           event.preventDefault();
           event.stopPropagation();
-          const menu = new Menu();
-          menu.addItem(item => item.setTitle('Rename classroom').setIcon('pencil').onClick(() => this.promptRenameClassroom(room)));
-          menu.addSeparator();
-          menu.addItem(item => item.setTitle('Paste cover image').setIcon('image-plus').onClick(() => this.run(async () => {
-            const cover = readClipboardCover();
-            if (!cover) {
-              new Notice('Copy an image to your clipboard first.');
-              return;
-            }
-            room.cover = cover;
-            await store.save();
-            this.refresh(true);
-          })));
-          if (room.cover) {
-            menu.addItem(item => item.setTitle('Remove cover image').setIcon('image-off').onClick(() => this.run(async () => {
-              room.cover = null;
-              await store.save();
-              this.refresh(true);
-            })));
-          }
-          menu.addSeparator();
-          menu.addItem(item => item
-            .setTitle(room.archived ? 'Restore classroom' : 'Archive classroom')
-            .setIcon(room.archived ? 'archive-restore' : 'archive')
-            .onClick(() => this.run(() => this.setClassroomArchived(room, !room.archived))));
-          menu.showAtMouseEvent(event);
+          this.run(() => this.pasteClassroomCover(room));
         };
         if (active) {
           choice.setAttribute('aria-current', 'true');
@@ -309,6 +335,12 @@ class ExplorerManager {
     }
     picker.createSpan({ cls: 'sh-class-name', text: classroom.name });
     picker.onclick = () => this.run(() => this.showClassrooms());
+    picker.oncontextmenu = event => this.openClassroomMenu(event, classroom, activeRooms, picker.ownerDocument);
+    picker.onpaste = event => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.run(() => this.pasteClassroomCover(classroom));
+    };
     setIcon(picker.createSpan({ cls: 'sh-arrow' }), 'chevron-down');
 
     if (activity) {
@@ -477,6 +509,16 @@ class ExplorerManager {
           add('Open original URL', 'house', () => openWith({ original: true }));
           add(`Open in ${labels[other]} browser`, 'external-link', () => openWith({ browser: other }));
           menu.addSeparator();
+        }
+        if (!completed && field) {
+          const listArr = classroom[field];
+          const idx = Array.isArray(listArr) ? listArr.indexOf(value) : -1;
+          if (idx > 0) {
+            add('Move up', 'arrow-up', () => this.run(() => this.reorderMaterial(classroom, field, idx, idx - 1)));
+          }
+          if (idx >= 0 && idx < listArr.length - 1) {
+            add('Move down', 'arrow-down', () => this.run(() => this.reorderMaterial(classroom, field, idx, idx + 1)));
+          }
         }
         add(completed ? 'Restore' : 'Mark as done', completed ? 'undo-2' : 'circle-check',
           () => apply(completed ? 'restore' : 'done'));
@@ -700,6 +742,86 @@ class ExplorerManager {
     input.select();
   }
 
+  openClassroomMenu(event, room, activeRooms = [], doc = globalThis.document) {
+    event.preventDefault();
+    event.stopPropagation();
+    const { store } = this.plugin;
+    const menu = new Menu();
+    menu.addItem(item => item.setTitle('Rename classroom').setIcon('pencil').onClick(() => this.promptRenameClassroom(room)));
+    menu.addItem(item => item.setTitle('Change icon and color…').setIcon('palette').onClick(() => this.promptClassroomAppearance(room)));
+    if (!room.archived) {
+      const idx = activeRooms.indexOf(room);
+      if (idx > 0) {
+        menu.addItem(item => item.setTitle('Move up').setIcon('arrow-up')
+          .onClick(() => this.run(() => this.reorderClassroomTo(room.id, activeRooms[idx - 1].id))));
+      }
+      if (idx >= 0 && idx < activeRooms.length - 1) {
+        menu.addItem(item => item.setTitle('Move down').setIcon('arrow-down')
+          .onClick(() => this.run(() => this.reorderClassroomTo(room.id, activeRooms[idx + 1].id))));
+      }
+    }
+    menu.addSeparator();
+    menu.addItem(item => item.setTitle('Paste cover image').setIcon('image-plus').onClick(() => this.run(() =>
+      this.pasteClassroomCover(room))));
+    if (room.cover) {
+      menu.addItem(item => item.setTitle('Remove cover image').setIcon('image-off').onClick(() => this.run(async () => {
+        room.cover = null;
+        await store.save();
+        this.refresh(true);
+      })));
+    }
+    menu.addSeparator();
+    menu.addItem(item => item
+      .setTitle(room.archived ? 'Restore classroom' : 'Archive classroom')
+      .setIcon(room.archived ? 'archive-restore' : 'archive')
+      .onClick(() => this.run(() => this.setClassroomArchived(room, !room.archived))));
+    if (room.archived) {
+      menu.addItem(item => item
+        .setTitle('Delete classroom')
+        .setIcon('trash-2')
+        .onClick(() => this.run(() => this.deleteArchivedClassroom(room, doc))));
+    }
+    menu.showAtMouseEvent(event);
+  }
+
+  async pasteClassroomCover(room) {
+    const cover = readClipboardCover();
+    if (!cover) {
+      new Notice('Copy an image to your clipboard first.');
+      return;
+    }
+    room.cover = cover;
+    await this.plugin.store.save();
+    this.refresh(true);
+  }
+
+  promptClassroomAppearance(room) {
+    if (typeof Modal !== 'function' || typeof Setting !== 'function') return;
+    const { app, store } = this.plugin;
+    const current = classroomStyle(room);
+    let icon = current.icon;
+    let tone = current.tone;
+    const modal = new Modal(app);
+    modal.setTitle('Classroom icon and color');
+    new Setting(modal.contentEl).setName('Icon').addDropdown(drop => {
+      for (const [key, label] of ICON_CHOICES) drop.addOption(key, label);
+      if (!ICON_CHOICES.some(([key]) => key === icon)) drop.addOption(icon, icon);
+      drop.setValue(icon).onChange(val => { icon = val; });
+    });
+    new Setting(modal.contentEl).setName('Color tone').addDropdown(drop => {
+      for (const key of TONES) drop.addOption(key, TONE_LABELS[key] || key);
+      drop.setValue(tone).onChange(val => { tone = val; });
+    });
+    new Setting(modal.contentEl).addButton(btn => btn.setButtonText('Save').setCta().onClick(() => this.run(async () => {
+      room.icon = icon;
+      room.tone = tone;
+      await store.save();
+      modal.close();
+      this.refresh(true);
+    })));
+    modal.open();
+  }
+
   async setClassroomArchived(room, archived) {
     const { store, layout } = this.plugin;
     if (archived && store.data.activeClassroomId === room.id) await layout.exitClassroom();
@@ -710,7 +832,41 @@ class ExplorerManager {
     this.refresh(true);
   }
 
-  promptBookNotes(room, value, chapter) {
+  async deleteArchivedClassroom(room, doc = globalThis.document) {
+    if (!room?.archived) return;
+    const confirmFn = doc?.defaultView?.confirm ?? globalThis.confirm;
+    if (confirmFn && !confirmFn(`Remove "${room.name}" from Shakthi? Your vault notes, PDFs, and files are never deleted.`)) return;
+    const { store, layout } = this.plugin;
+    if (store.data.activeClassroomId === room.id) await layout.exitClassroom();
+    const index = store.data.classrooms.indexOf(room);
+    if (index >= 0) store.data.classrooms.splice(index, 1);
+    if (store.data.lastClassroomId === room.id) store.data.lastClassroomId = null;
+    await store.save();
+    this.plugin.logActivity?.(`Deleted archived classroom "${room.name}"`);
+    this.refresh(true);
+  }
+
+  async reorderClassroomTo(fromId, targetId) {
+    const { classrooms } = this.plugin.store.data;
+    const fromIdx = classrooms.findIndex(r => r.id === fromId);
+    const toIdx = classrooms.findIndex(r => r.id === targetId);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const [moved] = classrooms.splice(fromIdx, 1);
+    classrooms.splice(toIdx, 0, moved);
+    await this.plugin.store.save();
+    this.refresh(true);
+  }
+
+  async reorderMaterial(classroom, field, fromIdx, toIdx) {
+    const list = classroom?.[field];
+    if (!Array.isArray(list) || fromIdx < 0 || toIdx < 0 || fromIdx >= list.length || toIdx >= list.length) return;
+    const [moved] = list.splice(fromIdx, 1);
+    list.splice(toIdx, 0, moved);
+    await this.plugin.store.save();
+    this.refresh(true);
+  }
+
+  promptBookNotes(room, value, chapter, initialTitle = '') {
     const { app, bookNotes } = this.plugin;
     const source = sourceInfo(value);
     const existing = bookNotes.folder(source);
@@ -745,7 +901,7 @@ class ExplorerManager {
       };
       folder.oninput();
     }
-    const title = chapter && field(source.video ? 'Video title' : 'Chapter title', '');
+    const title = chapter && field(source.video ? 'Video title' : 'Chapter title', initialTitle);
     const status = form.createDiv({ attr: { role: 'status' } });
     const actions = form.createDiv({ cls: 'modal-button-container' });
     actions.createEl('button', { text: 'Cancel', attr: { type: 'button' } }).onclick = () => modal.close();

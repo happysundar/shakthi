@@ -112,6 +112,38 @@ class BookNotes {
     return files.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
   }
 
+  suggestedChapterTitle(url, pageTitle, bookName) {
+    let text = String(pageTitle || '').trim();
+    text = text.replace(/\s*[·|—-]\s*(?:Manning|O'Reilly|LiveBook|Coursera|YouTube).*$/i, '').trim();
+    if (bookName && text.toLowerCase().endsWith(bookName.toLowerCase())) {
+      text = text.slice(0, text.length - bookName.length).replace(/[\s·|—-]+$/, '').trim();
+    }
+    const chNum = /(?:^|\/)(?:ch(?:apter)?[-_ ]?0*(\d+))(?:[./#?]|$)/i.exec(String(url || ''))?.[1] ||
+      /^\s*(\d+)\s+[A-Za-z]/.exec(text)?.[1];
+    if (/^\d+\s+/.test(text)) text = 'Chapter ' + text;
+    else if (chNum && text && !/^chapter\s+\d+/i.test(text)) text = `Chapter ${chNum} - ${text}`;
+    else if (chNum && !text) text = `Chapter ${chNum}`;
+    try { return text ? filename(text) : null; } catch { return null; }
+  }
+
+  matchChapterNote(folder, suggested, url) {
+    const list = this.chapters(folder);
+    if (!list.length) return null;
+    const chNum = /(?:^|\/)(?:ch(?:apter)?[-_ ]?0*(\d+))(?:[./#?]|$)/i.exec(String(url || ''))?.[1] ||
+      /^Chapter\s+0*(\d+)\b/i.exec(String(suggested || ''))?.[1];
+    if (suggested) {
+      const lower = suggested.toLowerCase();
+      const exact = list.find(file => file.basename.toLowerCase() === lower);
+      if (exact) return exact;
+    }
+    if (chNum) {
+      const re = new RegExp(`^chapter\\s+0*${chNum}(?:\\b|\\D)`, 'i');
+      const byNum = list.find(file => re.test(file.basename));
+      if (byNum) return byNum;
+    }
+    return null;
+  }
+
   async open(room, value, folderName, chapterName) {
     const work = this.queue.then(() => this.create(room, value, folderName, chapterName));
     this.queue = work.catch(() => {});

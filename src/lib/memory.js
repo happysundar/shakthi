@@ -436,6 +436,9 @@ class PositionMemory {
     if (!file || !/\.pdf$/i.test(filePath)) return;
     const page = positiveNumber(savedPdfState?.page) ? Math.max(1, Math.floor(savedPdfState.page)) : null;
     const zoom = positiveNumber(savedPdfState?.zoom) ? savedPdfState.zoom : null;
+    const subpath = typeof savedPdfState?.subpath === 'string' && savedPdfState.subpath
+      ? (savedPdfState.subpath.startsWith('#') ? savedPdfState.subpath : '#' + savedPdfState.subpath)
+      : (page ? '#page=' + page : null);
     const lumen = this.plugin.app.plugins?.getPlugin?.('lumen-pdf-annotator')
       ?? this.plugin.app.plugins?.plugins?.['lumen-pdf-annotator'];
     const position = page ? { page, updatedAt: Date.now() } : null;
@@ -452,7 +455,7 @@ class PositionMemory {
       seeded = await this.syncLumenPosition(lumen, hash, position);
     }
 
-    await leaf.openFile(file, page ? { eState: { subpath: '#page=' + page }, active: true } : { active: true });
+    await leaf.openFile(file, subpath ? { eState: { subpath }, active: true } : { active: true });
     if (!page && !zoom) return;
     if (leaf.view?.restorePage) {
       const view = leaf.view;

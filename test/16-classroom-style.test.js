@@ -76,4 +76,21 @@ test('setClassroomArchived hides active classroom cleanly without deleting data 
   await explorer.setClassroomArchived(room, false);
   assert.equal(room.archived, false);
   assert.equal(saved, 2);
+
+  // Non-archived classrooms cannot be deleted via deleteArchivedClassroom
+  await explorer.deleteArchivedClassroom(room, { defaultView: { confirm: () => true } });
+  assert.equal(explorer.plugin.store.data.classrooms.length, 1);
+
+  // Once archived, deleteArchivedClassroom removes only the classroom entry after confirmation
+  await explorer.setClassroomArchived(room, true);
+  await explorer.deleteArchivedClassroom(room, { defaultView: { confirm: () => false } });
+  assert.equal(explorer.plugin.store.data.classrooms.length, 1);
+  await explorer.deleteArchivedClassroom(room, { defaultView: { confirm: () => true } });
+  assert.equal(explorer.plugin.store.data.classrooms.length, 0);
+
+  // exitShakthi hides the panel and exits any active classroom
+  explorer.plugin.getActiveClassroom = () => ({ id: 'r1' });
+  await explorer.exitShakthi();
+  assert.equal(explorer.hidden, true);
+  assert.equal(exited, 4);
 });

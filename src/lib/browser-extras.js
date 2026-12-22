@@ -163,6 +163,7 @@ function attachBrowserExtras(view, root, wv, remote = getElectronRemote()) {
 
   function handleShortcut(key, mod, shift) {
     if (key === 'Escape' && !bar.hidden) { closeFind(); return true; }
+    if (mod && shift && key === ' ') { view.plugin?.layout?.toggleStudyFocus?.(); return true; }
     if (!mod || shift) return false;
     const lower = String(key || '').toLowerCase();
     if (lower === 'f') { openFind(); return true; }

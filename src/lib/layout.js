@@ -529,7 +529,9 @@ class LayoutManager {
         if (info.type !== VIEW_TYPE_SHAKTHI_WEB) return false;
         const state = info.state?.item ?? info.state?.website ?? info.state;
         return Boolean(item.id && state?.id === item.id || state?.url === item.url);
-      }, leaf => this.openReader(leaf, item), item.kind === 'web' && (item.original || resumeOriginal || Number.isFinite(item.seekTo)));
+      }, leaf => this.openReader(leaf, item),
+      (item.kind === 'web' && (item.original || resumeOriginal || Number.isFinite(item.seekTo))) ||
+      (item.kind === 'pdf' && Boolean(item.subpath || Number.isFinite(item.page))));
     });
   }
 
@@ -576,6 +578,25 @@ class LayoutManager {
     if (isMarkdown(active)) return active;
     if (group?.children.includes(this.lastMarkdown) && isMarkdown(this.lastMarkdown)) return this.lastMarkdown;
     return group?.children.find(isMarkdown) ?? null;
+  }
+
+  toggleStudyFocus() {
+    const leftGroup = this.group('left');
+    const rightGroup = this.group('right');
+    const leftLeaf = selectedLeaf(leftGroup) || this.getActiveLeftMarkdownLeaf();
+    const rightLeaf = selectedLeaf(rightGroup);
+    if (!leftLeaf && !rightLeaf) return false;
+    const active = this.workspace.activeLeaf;
+    const inLeft = active && (active === leftLeaf || active.parent === leftGroup);
+    const target = inLeft && rightLeaf ? rightLeaf : (leftLeaf || rightLeaf);
+    if (!target) return false;
+    this.workspace.setActiveLeaf(target, { focus: true });
+    if (target.view?.editor?.focus) target.view.editor.focus();
+    else {
+      const wv = target.view?.wv || target.view?.contentEl?.querySelector?.('webview');
+      wv?.focus?.();
+    }
+    return true;
   }
 
   isUntitledRoot(file) {

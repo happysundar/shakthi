@@ -113,6 +113,16 @@ module.exports = class ShakthiPlugin extends Plugin {
       if (!checking) this.run(() => this.memory.stampPdfPageToNote(leaf));
       return true;
     } });
+    this.addCommand({
+      id: 'toggle-study-focus',
+      name: 'Toggle focus between study note and reader',
+      hotkeys: [{ modifiers: ['Mod', 'Shift'], key: ' ' }],
+      checkCallback: checking => {
+        if (!this.layout.group('left') && !this.layout.group('right')) return false;
+        if (!checking) this.layout.toggleStudyFocus();
+        return true;
+      },
+    });
     this.registerMarkdownPostProcessor(container => {
       for (const anchor of container.querySelectorAll('a[href*="#shakthi-t="]')) {
         const url = new URL(anchor.href);
@@ -130,6 +140,50 @@ module.exports = class ShakthiPlugin extends Plugin {
         });
       }
     });
+    if (globalThis.document) {
+      this.registerDomEvent(globalThis.document, 'click', event => {
+        if (this.unloading || event.defaultPrevented || event.button !== 0) return;
+        const anchor = event.target?.closest?.('.markdown-reading-view a, .markdown-preview-view a, .markdown-source-view a, .cm-content a');
+        const parsed = anchor && this.resolvePdfLinkClick(anchor);
+        if (!parsed) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation?.();
+        this.run(() => this.layout.openWebsiteOrPdfInRightPane(parsed));
+      }, true);
+    }
+  }
+
+  resolvePdfLinkClick(anchor) {
+    const raw = anchor.getAttribute?.('data-href') || anchor.getAttribute?.('href') || '';
+    if (!raw || /^(?:https?|mailto|javascript):/i.test(raw)) return null;
+    const hashIdx = raw.indexOf('#');
+    const linkPart = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+    const hashPart = hashIdx >= 0 ? raw.slice(hashIdx) : '';
+    let decoded = linkPart;
+    try { decoded = decodeURIComponent(linkPart); } catch {}
+    if (!/\.pdf$/i.test(decoded)) return null;
+    const sourcePath = this.app.workspace?.activeLeaf?.view?.file?.path || '';
+    const { metadataCache, vault } = this.app;
+    let file = metadataCache?.getFirstLinkpathDest?.(decoded, sourcePath)
+      || metadataCache?.getFirstLinkpathDest?.(linkPart, sourcePath)
+      || vault?.getAbstractFileByPath?.(decoded);
+    if (!file && vault?.getAllLoadedFiles) {
+      const lower = decoded.split('/').pop().toLowerCase();
+      file = vault.getAllLoadedFiles().find(f => !f.children && f.name?.toLowerCase() === lower);
+    }
+    if (!file?.path || !/\.pdf$/i.test(file.path)) return null;
+    const pageMatch = /(?:^|[#&?])page=(\d+)/i.exec(hashPart);
+    const page = pageMatch ? Number(pageMatch[1]) : undefined;
+    const zoomMatch = /(?:^|[#&?])offset=[^&#]*,[^&#]*,(\d+(?:\.\d+)?)/i.exec(hashPart);
+    const zoom = zoomMatch ? Number(zoomMatch[1]) : undefined;
+    return {
+      kind: 'pdf',
+      file: file.path,
+      ...(Number.isFinite(page) && page > 0 ? { page } : {}),
+      ...(Number.isFinite(zoom) && zoom > 0 ? { zoom } : {}),
+      ...(hashPart ? { subpath: hashPart } : {}),
+    };
   }
 
   async onExternalSettingsChange() {
