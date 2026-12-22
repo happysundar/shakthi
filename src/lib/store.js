@@ -97,6 +97,29 @@ function mergeAuthSessions(local = {}, remote = {}) {
   return out;
 }
 
+function mergeClassroom(local, remote) {
+  if (!local) return normalizeClassroom(remote);
+  if (!remote) return normalizeClassroom(local);
+  const merged = normalizeClassroom({ ...local, ...remote });
+  for (const key of ['savedLayout', 'manualLayout']) {
+    const l = local[key], r = remote[key];
+    if (l && r && (l.updatedAt || 0) > (r.updatedAt || 0)) {
+      merged[key] = structuredClone(l);
+    } else if (l && !r) {
+      merged[key] = structuredClone(l);
+    }
+  }
+  const pdfStates = { ...local.pdfStates, ...remote.pdfStates };
+  for (const [file, lState] of Object.entries(local.pdfStates || {})) {
+    const rState = remote.pdfStates?.[file];
+    if (lState && rState && (lState.updatedAt || 0) > (rState.updatedAt || 0)) {
+      pdfStates[file] = structuredClone(lState);
+    }
+  }
+  merged.pdfStates = pdfStates;
+  return merged;
+}
+
 class PathFilter {
   constructor(folderPaths = [], filePaths = []) {
     this.folders = new Set(folderPaths);
@@ -153,8 +176,11 @@ class ShakthiStore {
       if (Object.hasOwn(incoming, oldKey) && !Object.hasOwn(incoming, key)) incoming[key] = incoming[oldKey];
       delete incoming[oldKey];
     }
+    const localById = new Map((this.data?.classrooms || []).filter(c => c?.id).map(c => [c.id, c]));
     const data = { ...this.data, ...incoming };
-    data.classrooms = (Array.isArray(data.classrooms) ? data.classrooms : []).filter(classroom => classroom?.id).map(normalizeClassroom);
+    data.classrooms = (Array.isArray(data.classrooms) ? data.classrooms : [])
+      .filter(classroom => classroom?.id)
+      .map(classroom => mergeClassroom(localById.get(classroom.id), classroom));
     data.siteLogins = Array.isArray(data.siteLogins) ? data.siteLogins : [];
     for (const site of data.siteLogins) {
       if (site.domain === 'manning.com' && site.loginUrl === 'https://login.manning.com/login') site.loginUrl = '';

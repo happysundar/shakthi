@@ -192,6 +192,8 @@ module.exports = class ShakthiPlugin extends Plugin {
     const incoming = await this.loadData();
     if (this.unloading) return;
     const previousId = this.store.data.activeClassroomId;
+    const previousRoom = this.getActiveClassroom();
+    const previousLayoutSig = JSON.stringify([previousRoom?.savedLayout, previousRoom?.manualLayout]);
     const previousLogins = JSON.stringify(this.store.data.siteLogins);
     this.store.mergeExternalData(incoming);
     await syncStoreAuthSessions(this).catch(() => {});
@@ -199,7 +201,11 @@ module.exports = class ShakthiPlugin extends Plugin {
     if (JSON.stringify(this.store.data.siteLogins) !== previousLogins) {
       this.webviewManager.invalidateCredentials();
     }
-    if (classroom && classroom.id !== previousId) await this.layout.activateClassroom(classroom.id, { restore: true });
+    const nextLayoutSig = JSON.stringify([classroom?.savedLayout, classroom?.manualLayout]);
+    const layoutUpdatedRemotely = classroom && classroom.id === previousId && nextLayoutSig !== previousLayoutSig;
+    if (classroom && (classroom.id !== previousId || layoutUpdatedRemotely)) {
+      await this.layout.activateClassroom(classroom.id, { restore: true });
+    }
     this.refreshClassroomUi();
   }
 

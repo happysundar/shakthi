@@ -38,6 +38,12 @@ function webState(state) {
     browser: state.browser, resumeUrl: state.resumeUrl };
 }
 
+function layoutSignature(layout) {
+  if (!layout || typeof layout !== 'object') return 'null';
+  const { updatedAt, ...rest } = layout;
+  return JSON.stringify(rest);
+}
+
 function selectedLeaf(group) {
   return group?.children?.[group.currentTab ?? 0] ?? null;
 }
@@ -113,8 +119,9 @@ class LayoutManager {
         throw new Error('Open a note, canvas, website or PDF before saving a layout.');
       }
       const previous = room.manualLayout;
-      room.savedLayout = layout;
-      room.manualLayout = structuredClone(layout);
+      const stamped = { ...layout, updatedAt: Date.now() };
+      room.savedLayout = stamped;
+      room.manualLayout = structuredClone(stamped);
       try {
         await this.plugin.store.save();
       } catch (error) {
@@ -139,9 +146,17 @@ class LayoutManager {
   }
 
   async snapshot(classroom) {
-    const before = JSON.stringify([classroom.savedLayout, classroom.pdfStates, classroom.websites]);
-    classroom.savedLayout = await this.captureClassroomLayout(classroom);
-    return before !== JSON.stringify([classroom.savedLayout, classroom.pdfStates, classroom.websites]);
+    const beforeLayout = layoutSignature(classroom.savedLayout);
+    const beforeRest = JSON.stringify([classroom.pdfStates, classroom.websites]);
+    const captured = await this.captureClassroomLayout(classroom);
+    const layoutChanged = layoutSignature(captured) !== beforeLayout;
+    const restChanged = JSON.stringify([classroom.pdfStates, classroom.websites]) !== beforeRest;
+    if (layoutChanged) {
+      classroom.savedLayout = { ...captured, updatedAt: Date.now() };
+    } else if (!classroom.savedLayout && (captured.leftFiles?.length || captured.rightItems?.length)) {
+      classroom.savedLayout = { ...captured, updatedAt: Date.now() };
+    }
+    return layoutChanged || restChanged;
   }
 
   activateClassroom(classroomId, options = { reset: false }) {

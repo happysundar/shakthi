@@ -11,7 +11,13 @@ class NativeReader {
       this.plugin.memory.markWebviewNavigation(this.guest);
       if (this.pendingRestore) void this.captureProgress().catch(() => {});
     };
-    this.onNavigate = event => { this.failed = event.httpResponseCode >= 400; };
+    this.onNavigate = event => {
+      this.failed = event.httpResponseCode >= 400;
+      if (!this.failed && typeof event.url === 'string' && event.url.includes('oreilly.com')) {
+        const { syncStoreAuthSessions } = require('./session-sync');
+        void syncStoreAuthSessions(this.plugin).catch(() => {});
+      }
+    };
     this.onFailure = event => {
       if (event.isMainFrame !== false && event.errorCode !== -3) this.failed = true;
     };

@@ -192,4 +192,33 @@ test('syncStoreAuthSessions captures O’Reilly auth cookies and restores them a
   assert.equal(saved, 1);
   assert.equal(plugin.store.data.syncedAuthSessions['oreilly.com'].cookies.length, 2);
   assert.deepEqual(shakthiCookies.map(c => c.name).sort(), ['orm-jwt', 'orm-rt']);
+
+  const { browserFor } = require('../src/lib/browser');
+  const oreillyItem = { url: 'https://learning.oreilly.com/library/view/book/123/' };
+  assert.equal(browserFor(oreillyItem, {}), 'native');
+  assert.equal(browserFor(oreillyItem, plugin.store.data), 'shakthi');
+});
+
+test('mergeExternalData preserves newer savedLayout and manualLayout timestamps across machines', () => {
+  const { ShakthiStore } = require('../src/lib/store');
+  const store = new ShakthiStore({});
+  store.data = {
+    classrooms: [{
+      id: 'c1',
+      name: 'Room',
+      savedLayout: { leftFiles: ['local.md'], updatedAt: 200 },
+      manualLayout: { leftFiles: ['manual-local.md'], updatedAt: 300 },
+    }],
+  };
+  store.mergeExternalData({
+    classrooms: [{
+      id: 'c1',
+      name: 'Room',
+      savedLayout: { leftFiles: ['stale-remote.md'], updatedAt: 100 },
+      manualLayout: { leftFiles: ['newer-remote.md'], updatedAt: 400 },
+    }],
+  });
+  const room = store.getClassroom('c1');
+  assert.deepEqual(room.savedLayout.leftFiles, ['local.md']);
+  assert.deepEqual(room.manualLayout.leftFiles, ['newer-remote.md']);
 });

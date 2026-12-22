@@ -7,6 +7,7 @@ const { NativeReader } = require('./native-reader');
 const { installImageCopy } = require('./image-copy');
 const { attachBrowserExtras } = require('./browser-extras');
 const { sourceInfo } = require('./book-notes');
+const { syncStoreAuthSessions } = require('./session-sync');
 
 const VIEW_TYPE_SHAKTHI_WEB = 'shakthi-web-view';
 const LOGIN_COOLDOWN = 45_000;
@@ -612,6 +613,9 @@ class ShakthiWebView extends ItemView {
     });
     wv.addEventListener('did-navigate', event => {
       this.httpError = event.httpResponseCode >= 400;
+      if (inDomain(event.url, 'oreilly.com') && !isAuthUrl(event.url) && !this.httpError) {
+        void syncStoreAuthSessions(this.plugin).catch(() => {});
+      }
     });
     wv.addEventListener('did-navigate-in-page', event => {
       if (event.isMainFrame === false) return;

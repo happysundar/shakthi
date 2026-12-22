@@ -10,12 +10,25 @@ function domainOf(url) {
   } catch { return ''; }
 }
 
+function hasValidSyncedSession(domain, data) {
+  if (!domain || !data?.syncedAuthSessions) return false;
+  const entry = data.syncedAuthSessions[domain];
+  if (!Array.isArray(entry?.cookies) || !entry.cookies.length) return false;
+  const nowSec = Date.now() / 1000;
+  return entry.cookies.some(c =>
+    ['orm-jwt', 'orm-rt', 'groot_sessionid'].includes(c?.name) &&
+    typeof c.value === 'string' && c.value.length > 0 &&
+    (!Number.isFinite(c.expirationDate) || c.expirationDate > nowSec));
+}
+
 function browserFor(item, data) {
   if (Object.hasOwn(labels, item.browser)) return item.browser;
   const domain = domainOf(item.startUrl || item.url);
   const choice = data?.browserPreferences?.[domain];
   if (Object.hasOwn(labels, choice)) return choice;
-  return domain === 'manning.com' ? 'shakthi' : 'native';
+  if (domain === 'manning.com') return 'shakthi';
+  if (domain === 'oreilly.com' && hasValidSyncedSession('oreilly.com', data)) return 'shakthi';
+  return 'native';
 }
 
 function normalizeBookmark(site) {
