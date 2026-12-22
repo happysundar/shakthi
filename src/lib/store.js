@@ -83,6 +83,20 @@ function mergeStudyStats(local, remote) {
   return remote ?? local;
 }
 
+function mergeAuthSessions(local = {}, remote = {}) {
+  if (!local || typeof local !== 'object') return remote && typeof remote === 'object' ? structuredClone(remote) : {};
+  if (!remote || typeof remote !== 'object') return structuredClone(local);
+  const out = structuredClone(local);
+  for (const [domain, entry] of Object.entries(remote)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const prev = out[domain];
+    if (!prev || (entry.updatedAt || 0) >= (prev.updatedAt || 0)) {
+      out[domain] = structuredClone(entry);
+    }
+  }
+  return out;
+}
+
 class PathFilter {
   constructor(folderPaths = [], filePaths = []) {
     this.folders = new Set(folderPaths);
@@ -146,6 +160,7 @@ class ShakthiStore {
       if (site.domain === 'manning.com' && site.loginUrl === 'https://login.manning.com/login') site.loginUrl = '';
     }
     data.studyStats = mergeStudyStats(this.data.studyStats, incoming.studyStats);
+    data.syncedAuthSessions = mergeAuthSessions(this.data.syncedAuthSessions, incoming.syncedAuthSessions);
     if (!data.classrooms.some(classroom => classroom.id === data.activeClassroomId)) data.activeClassroomId = null;
     if (!data.classrooms.some(classroom => classroom.id === data.lastClassroomId)) data.lastClassroomId = null;
     this.data = data;

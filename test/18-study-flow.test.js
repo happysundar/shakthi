@@ -161,3 +161,35 @@ test('resolvePdfLinkClick decodes URL-encoded PDF links with page and offset int
     subpath: '#page=101&offset=67,529,1.9',
   });
 });
+
+test('syncStoreAuthSessions captures O’Reilly auth cookies and restores them across partitions', async () => {
+  const { syncStoreAuthSessions } = require('../src/lib/session-sync');
+  const future = Date.now() / 1000 + 86400;
+  const vaultCookies = [
+    { name: 'orm-jwt', value: 'jwt-123', domain: '.oreilly.com', path: '/', secure: true, httpOnly: false, expirationDate: future },
+    { name: 'orm-rt', value: 'rt-456', domain: '.oreilly.com', path: '/', secure: true, httpOnly: false, expirationDate: future },
+    { name: '_abck', value: 'akamai-noise', domain: '.oreilly.com', path: '/', secure: true, httpOnly: false, expirationDate: future },
+  ];
+  const shakthiCookies = [];
+  const fakeSessionApi = {
+    fromPartition(name) {
+      if (name === 'persist:vault-abc') {
+        return { cookies: { get: async () => vaultCookies, set: async () => {} } };
+      }
+      if (name === 'persist:shakthi-learning') {
+        return { cookies: { get: async () => shakthiCookies, set: async c => shakthiCookies.push(c) } };
+      }
+      return null;
+    },
+  };
+  let saved = 0;
+  const plugin = {
+    app: { appId: 'abc' },
+    store: { data: {}, save: async () => { saved++; } },
+  };
+  const res = await syncStoreAuthSessions(plugin, fakeSessionApi);
+  assert.equal(res.saved, true);
+  assert.equal(saved, 1);
+  assert.equal(plugin.store.data.syncedAuthSessions['oreilly.com'].cookies.length, 2);
+  assert.deepEqual(shakthiCookies.map(c => c.name).sort(), ['orm-jwt', 'orm-rt']);
+});

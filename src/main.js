@@ -2,6 +2,7 @@ const { installReferences } = require('./lib/references');
 const { installImageResize } = require('./lib/image-resize');
 const { installSpeechify } = require('./lib/speechify');
 const { installNewTab } = require('./lib/new-tab');
+const { syncStoreAuthSessions } = require('./lib/session-sync');
 const { BookNotes } = require('./lib/book-notes');
 const { Notice, Plugin, addIcon } = require('obsidian');
 const { ShakthiStore } = require('./lib/store');
@@ -21,6 +22,7 @@ module.exports = class ShakthiPlugin extends Plugin {
     this.activityEntries = [];
     this.store = new ShakthiStore(this);
     await this.store.load();
+    await syncStoreAuthSessions(this).catch(() => {});
     this.explorer = new ExplorerManager(this);
     this.bookNotes = new BookNotes(this);
     this.layout = new LayoutManager(this);
@@ -192,6 +194,7 @@ module.exports = class ShakthiPlugin extends Plugin {
     const previousId = this.store.data.activeClassroomId;
     const previousLogins = JSON.stringify(this.store.data.siteLogins);
     this.store.mergeExternalData(incoming);
+    await syncStoreAuthSessions(this).catch(() => {});
     const classroom = this.getActiveClassroom();
     if (JSON.stringify(this.store.data.siteLogins) !== previousLogins) {
       this.webviewManager.invalidateCredentials();
