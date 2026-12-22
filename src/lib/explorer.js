@@ -26,7 +26,8 @@ function prependIcon(el, key) {
 
 function isVideoWebsite(item) {
   const url = String(item?.url || '').toLowerCase();
-  return url.includes('youtube.com/') || url.includes('youtu.be/') || (item?.videoTime > 0);
+  if (url.includes('livebook.manning.com/') || url.includes('learning.oreilly.com/library/view/')) return false;
+  return url.includes('youtube.com/') || url.includes('youtu.be/') || (item?.videoTime >= 1);
 }
 
 function formatSec(sec) {

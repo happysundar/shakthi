@@ -126,9 +126,15 @@ function readPage() {
     }
   }
 
-  const videos = Array.from(document.querySelectorAll('video'));
+  const videos = Array.from(document.querySelectorAll('video')).filter(item => {
+    const src = item.currentSrc || item.src || '';
+    if (/feature_demos/i.test(src)) return false;
+    const r = item.getBoundingClientRect?.();
+    if (r && (r.width === 0 || r.height === 0)) return false;
+    return true;
+  });
   const video = videos.find(item => !item.paused && !item.ended) ||
-    videos.find(item => item.getBoundingClientRect().width > 0) || videos[0];
+    videos.find(item => item.getBoundingClientRect?.().width > 0) || videos[0];
   const scrollTop = Math.max(0, container.scrollTop);
   const range = Math.max(0, container.scrollHeight - container.clientHeight);
   return {
@@ -354,7 +360,9 @@ class PositionMemory {
     }
     let label = linkTitle(view.wv.getTitle() || url.hostname);
     const scroll = state?.scrollState;
-    if (state?.videoPresent && validTime(state.videoTime)) {
+    const hasVideoProgress = state?.videoPresent && validTime(state.videoTime) &&
+      (state.videoTime >= 1 || state.videoPlaying || isYouTube(url));
+    if (hasVideoProgress) {
       const seconds = Math.floor(state.videoTime);
       label += ' · ' + formatTimestamp(seconds);
       if (isYouTube(url)) url.searchParams.set('t', String(seconds));

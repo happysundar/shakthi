@@ -24,6 +24,8 @@ test('web links capture a section, text fragment, page or video time and reject 
   state.scrollState = {};
   assert.equal(await memory.webReference(view), '[Book](<' + url + '>)');
   state.videoPresent = true;
+  state.videoTime = 0;
+  assert.equal(await memory.webReference(view), '[Book](<' + url + '>)');
   state.videoTime = 79.5;
   assert.equal(await memory.webReference(view), '[Book · 01:19](<' + url + '#shakthi-t=79>)');
   view.currentUrl = () => url + 'login';
