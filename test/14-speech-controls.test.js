@@ -266,6 +266,20 @@ test('reader toolbar keeps the selection, explains empty reads and cleans up on 
       await send('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, x: 20, y: 20 });
     }
     assert.deepEqual(await evaluate('spoken'), ['Read me']);
+    for (const [scope, study] of [['markdown-reading-view', true], ['markdown-reading-view', false], ['pdfViewer', false]]) {
+      const { x, y } = await evaluate(`
+        document.body.classList.toggle('sh-note-mode', ${study});
+        view.contentEl.className = '${scope}';
+        getSelection().selectAllChildren(document.querySelector('p'));
+        var rect = getSelection().getRangeAt(0).getBoundingClientRect();
+        ({ x: rect.left + 4, y: rect.top + 4 })`);
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await send('Input.dispatchMouseEvent', { type, button: 'right', clickCount: 1, x, y });
+      }
+      assert.deepEqual(await evaluate('[...document.querySelector(".shakthi-speech").children].map(b => b.textContent)'),
+        study ? ['Read aloud with Speechify', 'Copy'] : ['Read aloud with Speechify', 'Quote in study note', 'Copy']);
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', windowsVirtualKeyCode: 27 });
+    }
     assert.equal(await evaluate('cleanup.forEach(fn => fn()); button.isConnected'), false);
   });
 

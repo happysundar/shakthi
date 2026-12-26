@@ -73,7 +73,7 @@ function selectedRange(scope) {
   return range;
 }
 
-function selectionControls(getRange, speak, label, icon, quoteFn, quoteLabel, quoteIcon) {
+function selectionControls(getRange, speak, label, icon, quoteFn, quoteLabel, quoteIcon, canQuote = () => true) {
   const controller = new AbortController();
   const on = (type, fn) => window.addEventListener(type, fn, { capture: true, signal: controller.signal });
   let panel, anchor, previous, dragging = false;
@@ -141,7 +141,7 @@ function selectionControls(getRange, speak, label, icon, quoteFn, quoteLabel, qu
       panel.append(button);
     }
     action(label, icon, () => speak());
-    if (quoteFn && quoteLabel) action(quoteLabel, quoteIcon, text => quoteFn(text));
+    if (quoteFn && quoteLabel && canQuote(saved)) action(quoteLabel, quoteIcon, text => quoteFn(text));
     if (event) action('Copy', '', () => document.execCommand('copy'));
     document.body.append(panel);
     const x = event ? event.clientX : rect.right - panel.offsetWidth;
@@ -214,15 +214,17 @@ function waitForClick(select, controls, getRange, label, icon, quoteLabel, quote
 }
 
 const shortcut = `tell application "System Events"
-  if (bundle identifier of (first application process whose frontmost is true)) is "md.obsidian" then
-    key code 0 using {option down}
+  if (bundle identifier of (first application process whose frontmost is true)) is not "md.obsidian" then
+    return "not-frontmost"
   end if
+  key code 0 using {option down}
 end tell`;
 
 function play(run = execFile) {
   return new Promise((resolve, reject) => {
-    run('/usr/bin/osascript', ['-e', shortcut], { timeout: 10000 }, error => {
-      if (error) reject(new Error('Could not send ⌥A. Check Obsidian’s Accessibility and Automation permissions in System Settings.'));
+    run('/usr/bin/osascript', ['-e', shortcut], { timeout: 10000 }, (error, stdout) => {
+      if (error) reject(new Error('Could not send ⌥A. Check Obsidian’s Accessibility and Automation permissions in System Settings.', { cause: error }));
+      else if (stdout?.trim() === 'not-frontmost') reject(new Error('Obsidian lost focus before sending ⌥A.'));
       else resolve();
     });
   });
@@ -250,7 +252,13 @@ function installSpeechify(plugin) {
     const view = workspace.activeLeaf?.view;
     if (view && plugin.quoteSelection) plugin.quoteSelection(view, text);
   };
-  const dispose = selectionControls(() => selectedRange(scope), speak, label, icon, quoteHost, quoteLabel, quoteIcon);
+  // The selection can be in a different pane from the active leaf.
+  const canQuote = range => {
+    const node = range.commonAncestorContainer;
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    return !el.closest('.sh-note-mode');
+  };
+  const dispose = selectionControls(() => selectedRange(scope), speak, label, icon, quoteHost, quoteLabel, quoteIcon, canQuote);
   const onClick = event => {
     if (selectParagraph(event, markdown, pdfParagraph)) speak();
   };

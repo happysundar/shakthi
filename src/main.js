@@ -1,10 +1,12 @@
+const { installVideoPlayer } = require('./lib/video-player');
 const { installReferences } = require('./lib/references');
 const { installImageResize } = require('./lib/image-resize');
 const { installSpeechify } = require('./lib/speechify');
 const { installNewTab } = require('./lib/new-tab');
 const { syncStoreAuthSessions } = require('./lib/session-sync');
 const { BookNotes } = require('./lib/book-notes');
-const { Notice, Plugin, addIcon } = require('obsidian');
+const obsidian = require('obsidian');
+const { Notice, Plugin, addIcon } = obsidian;
 const { ShakthiStore } = require('./lib/store');
 const { ExplorerManager, TRIDENT_SVG_INNER } = require('./lib/explorer');
 const { LayoutManager } = require('./lib/layout');
@@ -36,11 +38,19 @@ module.exports = class ShakthiPlugin extends Plugin {
     this.tracker.start();
     this.addSettingTab(new ShakthiSettingTab(this.app, this));
     this.registerStudyCommands();
+    require('./lib/course').installRefresh(this);
+    require('./lib/topics').installTopics(this);
     installReferences(this);
     installImageResize(this);
+    require('./lib/study-images').installStudyImages(this);
+    installVideoPlayer(this);
+    require('./lib/screen-capture').installScreenCapture(this, obsidian);
     installSpeechify(this);
+    require('./lib/note-mode').installNoteMode(this);
+    require('./lib/callouts').installCallouts(this, obsidian);
     installNewTab(this);
-    this.addRibbonIcon('shakthi-trident', 'Shakthi', () => this.run(() => this.explorer.showClassrooms()));
+    const ribbon = this.addRibbonIcon('shakthi-trident', 'Shakthi', () => this.run(() => this.explorer.showClassrooms()));
+    ribbon.classList.toggle('shakthi-ribbon', true);
     this.logActivity('Shakthi ready');
     this.app.workspace.onLayoutReady(() => {
       if (this.unloading) return;
@@ -73,6 +83,7 @@ module.exports = class ShakthiPlugin extends Plugin {
     if (this.unloading) return;
     this.paper.applyClassroomSurface(this.getActiveClassroom());
     this.explorer.refresh(true);
+    this.syncNoteMode?.();
   }
 
   renderPaperSelector(container, classroom) {
@@ -103,12 +114,13 @@ module.exports = class ShakthiPlugin extends Plugin {
       callback: () => this.explorer.promptNewClassroom() });
     this.addCommand({ id: 'exit-classroom', name: 'Exit study classroom',
       callback: () => this.run(() => this.layout.exitClassroom()) });
-    this.addCommand({ id: 'reset-classroom-layout', name: 'Reset classroom split layout', checkCallback: checking => {
+    this.addCommand({ id: 'toggle-classroom-layout', name: 'Toggle full and split panes', checkCallback: checking => {
       const classroom = this.getActiveClassroom();
       if (!classroom) return false;
-      if (!checking) this.run(() => this.layout.activateClassroom(classroom.id, { reset: true }));
+      if (!checking) this.run(() => this.layout.toggleLayout());
       return true;
     } });
+    require('./lib/lecture-progress').registerLectureCommands(this);
     this.addCommand({ id: 'stamp-pdf-page', name: 'Stamp current PDF page into study note', checkCallback: checking => {
       const leaf = this.app.workspace.getMostRecentLeaf?.() ?? this.app.workspace.activeLeaf;
       if (!this.memory.capturePdfLeafState(leaf)) return false;
@@ -133,7 +145,7 @@ module.exports = class ShakthiPlugin extends Plugin {
         if (videoTime === null) continue;
         url.hash = '';
         anchor.addEventListener('click', event => {
-          if (this.unloading) return;
+          if (this.unloading || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
           event.stopPropagation();
           this.run(() => this.layout.openWebsiteOrPdfInRightPane({
@@ -144,20 +156,38 @@ module.exports = class ShakthiPlugin extends Plugin {
     });
     if (globalThis.document) {
       this.registerDomEvent(globalThis.document, 'click', event => {
-        if (this.unloading || event.defaultPrevented || event.button !== 0) return;
+        if (this.unloading || event.defaultPrevented || event.button !== 0 ||
+            event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         const anchor = event.target?.closest?.('.markdown-reading-view a, .markdown-preview-view a, .markdown-source-view a, .cm-content a');
-        const parsed = anchor && this.resolvePdfLinkClick(anchor);
+        const note = event.target?.closest?.('.sh-note-mode');
+        const room = note && this.getActiveClassroom();
+        const token = !anchor && room && this.livePreviewLink(event.target, note);
+        if (!anchor && !token) return;
+        const href = token || anchor.getAttribute('data-href') || anchor.getAttribute('href');
+        const parsed = (room && this.layout.webLinkItem(href, anchor?.textContent || event.target.textContent))
+          || this.resolvePdfLinkClick(href);
         if (!parsed) return;
         event.preventDefault();
-        event.stopPropagation();
-        event.stopImmediatePropagation?.();
-        this.run(() => this.layout.openWebsiteOrPdfInRightPane(parsed));
+        event.stopImmediatePropagation();
+        this.run(() => room ? this.layout.openResourceLink(room, parsed)
+          : this.layout.openWebsiteOrPdfInRightPane(parsed));
       }, true);
     }
   }
 
+  livePreviewLink(target, note) {
+    const link = target.closest('.is-live-preview .cm-underline');
+    if (!link) return null;
+    const view = this.app.workspace.getLeavesOfType('markdown').find(leaf => leaf.view.containerEl === note)?.view;
+    const editor = view?.editor;
+    if (!editor?.cm?.contentDOM.contains(link)) return null;
+    const pos = editor.offsetToPos(editor.cm.posAtDOM(link));
+    const token = editor.getClickableTokenAt?.(pos);
+    return token?.type === 'external-link' || token?.type === 'internal-link' ? token.text : null;
+  }
+
   resolvePdfLinkClick(anchor) {
-    const raw = anchor.getAttribute?.('data-href') || anchor.getAttribute?.('href') || '';
+    const raw = typeof anchor === 'string' ? anchor : anchor?.getAttribute?.('data-href') || anchor?.getAttribute?.('href') || '';
     if (!raw || /^(?:https?|mailto|javascript):/i.test(raw)) return null;
     const hashIdx = raw.indexOf('#');
     const linkPart = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;

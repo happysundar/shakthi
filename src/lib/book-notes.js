@@ -86,9 +86,17 @@ class BookNotes {
     this.queue = Promise.resolve();
   }
 
-  folder(source) {
-    const path = this.plugin.store.data.bookFolders?.[source.key];
-    return path?.startsWith(ROOT + '/') && path.split('/').length === 2 &&
+  chapterFolders(room) {
+    return [...new Set([...room.websites, ...room.pdfPaths].map(value => {
+      try { return this.folder(sourceInfo(value), room); } catch { return null; }
+    }).filter(Boolean))];
+  }
+
+  folder(source, room = this.plugin.getActiveClassroom?.()) {
+    const key = room?.supplements?.[source.key] || source.key;
+    const path = Object.hasOwn(room?.chapterDirs || {}, key)
+      ? room.chapterDirs[key] : this.plugin.store.data.bookFolders?.[key];
+    return path &&
       this.plugin.app.vault.getAbstractFileByPath(path)?.children ? path : null;
   }
 
@@ -184,7 +192,7 @@ class BookNotes {
     const { vault } = app;
     if (store.getClassroom(room.id) !== room) throw new Error('Classroom changed. Try again.');
     const source = sourceInfo(value);
-    const folder = this.folder(source) || ROOT + '/' + filename(folderName);
+    const folder = this.folder(source, room) || ROOT + '/' + filename(folderName);
     const title = chapterName == null ? null : filename(chapterName);
     if (title && /^index(?:\.md)?$/i.test(title)) throw new Error('Choose a title other than Index.');
     const today = localDateKey(new Date());
@@ -198,7 +206,7 @@ class BookNotes {
     }
     const indexPath = this.indexPath(folder);
     let index = vault.getAbstractFileByPath(indexPath);
-    if (!index) index = await vault.create(indexPath, `---\ncreated: ${today}\n---\n\n# ${folder.slice(ROOT.length + 1)}\n`);
+    if (!index) index = await vault.create(indexPath, `---\ncreated: ${today}\n---\n\n# ${folder.split('/').pop()}\n`);
     if (ref && !vault.getAbstractFileByPath(path)) {
       const header = `---\ncreated: ${today}\nshakthi-note: true\nstudy-dates: []\n---`;
       await vault.create(path, `${header}\n\n# ${title}\n\n${noteLink(indexPath, 'Index')} · ${ref}\n\n`);
@@ -207,7 +215,7 @@ class BookNotes {
     const update = text => indexContent(text, source, notes, indexPath, app.metadataCache);
     const text = await vault.cachedRead(index);
     if (update(text) !== text) await vault.process(index, update);
-    (store.data.bookFolders ||= {})[source.key] = folder;
+    (room.chapterDirs ||= {})[room.supplements?.[source.key] || source.key] = folder;
     if (!room.folderPaths.includes(folder)) room.folderPaths.push(folder);
     await store.save();
     explorer.refresh(true);

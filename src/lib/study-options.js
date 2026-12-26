@@ -1,4 +1,4 @@
-const { Modal, Setting, Notice } = require('obsidian');
+const { Modal, Setting, Notice, setIcon } = require('obsidian');
 
 const { fonts } = require('./paper');
 
@@ -28,20 +28,42 @@ function fontOptions(explorer, room) {
   }
   const footer = root.createDiv({ cls: 'sh-font-footer' });
   const sizeControl = footer.createDiv({ cls: 'sh-font-size' });
-  sizeControl.createSpan({ text: 'Size' });
-  const range = sizeControl.createEl('input', { type: 'range', attr: { min: '16', max: '24', step: '1', 'aria-label': 'Font size' } });
-  range.value = String(size);
-  const sizeReadout = sizeControl.createSpan({ cls: 'sh-font-size-val', text: size + 'px' });
-  range.oninput = () => {
-    size = Number(range.value);
-    sizeReadout.textContent = size + 'px';
+  const id = 'sh-size-' + crypto.randomUUID();
+  sizeControl.createEl('label', { text: 'Font size', attr: { for: id } });
+  function stepButton(icon, name, delta) {
+    const button = sizeControl.createEl('button', { attr: { type: 'button', title: name, 'aria-label': name } });
+    setIcon(button, icon);
+    button.onclick = () => {
+      input.value = String(Math.min(24, Math.max(16, size + delta)));
+      updateSize();
+    };
+    return button;
+  }
+  const minus = stepButton('minus', 'Decrease font size', -1);
+  const field = sizeControl.createDiv({ cls: 'sh-size-field' });
+  const input = field.createEl('input', { attr: {
+    id, type: 'number', min: '16', max: '24', step: '1', inputmode: 'numeric',
+    required: '', title: 'Enter 16 to 24 pixels',
+  } });
+  field.createSpan({ text: 'px' });
+  const plus = stepButton('plus', 'Increase font size', 1);
+  input.value = String(size);
+  input.onfocus = () => input.select();
+  input.oninput = updateSize;
+  function updateSize() {
+    const valid = input.validity.valid;
+    if (valid) size = input.valueAsNumber;
+    minus.disabled = valid && size === 16;
+    plus.disabled = valid && size === 24;
     draw();
-  };
+  }
   const actions = footer.createDiv({ cls: 'sh-font-actions' });
   actions.createEl('button', { text: 'Reset' }).onclick = () => save('', null);
   const apply = actions.createEl('button', { cls: 'mod-cta', text: 'Apply' });
-  apply.onclick = () => save(font, size);
-  draw();
+  apply.onclick = () => {
+    if (input.reportValidity()) save(font, size);
+  };
+  updateSize();
   function save(noteFont, noteSize) {
     explorer.run(async () => {
       const current = plugin.store.getClassroom(room.id);

@@ -6,10 +6,12 @@ function fixture() {
   const files = new Map();
   const vault = {
     getAbstractFileByPath: path => files.get(path),
-    createFolder: async path => files.set(path, { path }),
+    createFolder: async path => files.set(path, { path, children: [] }),
+    readBinary: async file => file.bytes,
     async createBinary(path, bytes) {
       assert.ok(!files.has(path));
-      const file = { path, bytes };
+      const file = { path, bytes, stat: { size: bytes.byteLength }, extension: 'mp4' };
+      files.get(path.slice(0, path.lastIndexOf('/'))).children.push(file);
       files.set(path, file);
       return file;
     },
@@ -25,10 +27,16 @@ test('save a local video by the study note and reuse identical bytes', async () 
   const guest = { executeJavaScript: async () => bytes };
   const save = () => embedVideo(app, note, { guest, selection: 1 }, () => {}, () => {}, assert.fail);
   const link = await save();
-  assert.match(link, /^!\[\[Books\/Agents\/media\/video-[a-f0-9]{20}\.mp4\]\]$/);
+  assert.equal(link, '![[Books/Agents/media/Chapter 1.mp4]]');
   assert.equal(files.get(link.slice(3, -2)).bytes, bytes);
   assert.equal(await save(), link);
   assert.equal(files.size, 2);
+  const other = bytes.slice(0);
+  new Uint8Array(other)[23]++;
+  guest.executeJavaScript = async () => other;
+  assert.equal(await save(), '![[Books/Agents/media/Chapter 1 2.mp4]]');
+  note.basename = 'Chapter 2';
+  assert.equal(await save(), '![[Books/Agents/media/Chapter 1 2.mp4]]');
 });
 
 test('a stream or login page never becomes a video; local import handles cancel and vault root', async () => {
@@ -47,4 +55,16 @@ test('a changed destination prevents video creation', async () => {
   await assert.rejects(embedVideo(app, note, { guest: { executeJavaScript: async () => bytes }, selection: 3 },
     () => { throw Error('destination changed'); }, () => {}), /destination changed/);
   assert.equal(files.size, 0);
+});
+
+test('folder rows keep nested media separate and identify videos', () => {
+  const { directChildren, describeFile } = require('../src/lib/folder-items');
+  const video = { path: 'Book/media/Chapter 5.mp4' };
+  const media = { path: 'Book/media', children: [video] };
+  const chapter = { path: 'Book/Chapter 5.md' };
+  assert.deepEqual(directChildren({ children: [chapter, media] }), [media, chapter]);
+  assert.deepEqual(directChildren(media), [video]);
+  assert.deepEqual(describeFile(video.path), { name: 'Chapter 5', icon: 'circle-play', type: 'Video · MP4' });
+  assert.deepEqual(describeFile('Book/media/Chant_01.mp3'), { name: 'Chant 01', icon: 'volume-2', type: 'Audio · MP3' });
+  assert.equal(describeFile('Book/data.csv').type, 'CSV');
 });

@@ -20,6 +20,9 @@ Apply these standards through Obsidian and Shakthi components, not a second app 
    for display, Plus Jakarta Sans for UI, and JetBrains Mono for code and logs.
    Preserve user-selected note fonts and paper settings. Use Lucide icons,
    visible labels, and consistent alignment, size, padding, and radii per group.
+   On book rows, place a 16px Lucide `book-open` icon inside the Details
+   button, 6px before the visible label. Center both vertically and hide the
+   decorative icon from screen readers.
    Give buttons visible 1px borders, including primary actions. Give familiar
    icon-only controls accessible names and tooltips. No emoji in UI chrome.
 4. Keep controls compact. Test long labels, narrow sidebars, split panes,

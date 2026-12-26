@@ -70,8 +70,27 @@ function shrinkNativeImage(image) {
   return null;
 }
 
-function readClipboardCover(electron = require('electron')) {
-  return shrinkNativeImage(electron.clipboard?.readImage?.());
+async function readClipboardCover(file, clipboard = globalThis.navigator?.clipboard, electron = require('electron')) {
+  if (!file && clipboard?.read) {
+    try {
+      for (const item of await clipboard.read()) {
+        const type = item.types.find(type => type.startsWith('image/'));
+        if (type) {
+          file = await item.getType(type);
+          break;
+        }
+      }
+    } catch {
+      const fallback = shrinkNativeImage(electron.clipboard?.readImage?.());
+      if (fallback) return fallback;
+      throw Error('Cannot read the clipboard. Focus the classroom tile and press Cmd+V.');
+    }
+  }
+  if (!file) return shrinkNativeImage(electron.clipboard?.readImage?.());
+  const image = electron.nativeImage.createFromBuffer(Buffer.from(await file.arrayBuffer()));
+  const cover = shrinkNativeImage(image);
+  if (!cover) throw Error('Could not decode the cover. Try a PNG or JPEG image.');
+  return cover;
 }
 
 module.exports = {

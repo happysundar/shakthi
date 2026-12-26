@@ -1,6 +1,8 @@
 const { Menu, setIcon, ItemView, Notice, SecretComponent } = require('obsidian');
 const { execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
+const { handleLectureLogin } = require('./lecture-login');
+const { pauseOnLoad, clearLectureAutoplayGuard } = require('./youtube-playback');
 const { configureReader } = require('./reader-check');
 const { browserFor } = require('./browser');
 const { NativeReader } = require('./native-reader');
@@ -8,6 +10,11 @@ const { installImageCopy } = require('./image-copy');
 const { attachBrowserExtras } = require('./browser-extras');
 const { sourceInfo } = require('./book-notes');
 const { syncStoreAuthSessions } = require('./session-sync');
+const {
+  applyVivaldiUserAgent,
+  shouldShowYoutubeSignedOutRow,
+  openVivaldiImportDialog,
+} = require('./vivaldi-import');
 
 const VIEW_TYPE_SHAKTHI_WEB = 'shakthi-web-view';
 const LOGIN_COOLDOWN = 45_000;
@@ -44,6 +51,7 @@ function isAuthUrl(value) {
   return Boolean(url && (
     /^(?:sso|auth|login|accounts)\./i.test(url.hostname)
     || /\/(?:log[-_]?in|sign[-_]?in|signup|auth|oauth2?|sso|saml|authenticate|logout)(?:\/|$)/i.test(url.pathname)
+    || (inDomain(url, 'coursera.org') && /^#authMode=/i.test(url.hash))
     || [...url.searchParams.keys()].some(key => /^(?:authmode|samlrequest|oauth_token)$/i.test(key))
   ));
 }
@@ -77,12 +85,27 @@ function isSameBookOrCourse(startUrl, candidateUrl) {
   const start = webUrl(startUrl);
   const candidate = webUrl(candidateUrl);
   if (!start || !candidate || isAuthUrl(start) || isAuthUrl(candidate) || start.protocol !== candidate.protocol) return false;
+  if (inDomain(start, 'youtube.com') && start.pathname === '/playlist') {
+    const list = start.searchParams.get('list');
+    return Boolean(list && inDomain(candidate, 'youtube.com') &&
+      ['/playlist', '/watch'].includes(candidate.pathname) && candidate.searchParams.get('list') === list);
+  }
   const key = resourceKey(start);
   if (key) return key === resourceKey(candidate);
   if (start.origin !== candidate.origin) return false;
   const pathname = start.pathname.replace(/\/$/, '');
   return pathname === candidate.pathname.replace(/\/$/, '')
     || Boolean(pathname && pathname !== '/home' && candidate.pathname.startsWith(pathname + '/'));
+}
+
+function sameReaderResource(target, current) {
+  const a = studyUrl(target);
+  const b = studyUrl(current);
+  if (!a || !b) return false;
+  if (pageKey(a.href) === pageKey(b.href)) return true;
+  const key = resourceKey(a);
+  // A publisher's home page or a common domain isn't a book identifier.
+  return Boolean(key && /^(manning|oreilly|coursera):/.test(key) && key === resourceKey(b));
 }
 
 function studyUrl(url) {
@@ -202,8 +225,14 @@ class CredentialResolver {
 function guestLogin(options) {
   const { origin, expectedUrl, selectors, mode, credentials } = options;
   if (location.origin !== origin || location.href !== expectedUrl) return 'moved';
-  const captcha = () => Boolean(document.querySelector(
-    'iframe[src*="challenges.cloudflare.com"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"]'));
+  const coursera = origin === 'https://www.coursera.org';
+  const captcha = () => {
+    const selector = 'iframe[src*="challenges.cloudflare.com"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"]';
+    if (!coursera) return Boolean(document.querySelector(selector));
+    // Coursera preloads invisible frames on the password step. Stop for a visible challenge.
+    return Array.from(document.querySelectorAll(selector)).some(frame =>
+      !frame.checkVisibility || frame.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
+  };
   if (captcha()) return 'captcha';
   const visible = el => el && el.getClientRects().length && !el.disabled && !el.readOnly;
   const query = selector => {
@@ -240,7 +269,8 @@ function guestLogin(options) {
     const button = query(taught) || Array.from(form?.querySelectorAll('button[type="submit"],input[type="submit"],button:not([type])') || []).find(visible);
     if (!visible(button)) return null;
     const action = button.getAttribute('formaction') || form?.getAttribute('action');
-    if (action && new URL(action, location.href).origin !== origin) return null;
+    const localForm = coursera && action === 'javascript:void(0)' && form?.closest('[role="dialog"]');
+    if (action && !localForm && new URL(action, location.href).origin !== origin) return null;
     return button;
   }
 
@@ -260,7 +290,8 @@ function guestLogin(options) {
 
   const username = query(selectors.usernameInput
     || 'input[autocomplete="username"],input[autocomplete="email"],input[type="email"],input[name="username"]');
-  if (username && credentials.username) setValue(username, credentials.username);
+  if (username && credentials.username && username.value !== credentials.username && !username.readOnly)
+    setValue(username, credentials.username);
   const result = submitPassword();
   if (result !== 'wait') return result;
   const password = query(selectors.passwordInput || 'input[type="password"]');
@@ -278,7 +309,11 @@ function guestLogin(options) {
     });
     const timer = setTimeout(() => finish('continued'), 8000);
     observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
-    if (next) next.click();
+    if (next && coursera) {
+      setTimeout(() => {
+        if (location.href === expectedUrl && !captcha() && next.isConnected && !next.disabled) next.click();
+      }, 100);
+    } else if (next) next.click();
     const immediate = submitPassword();
     if (immediate !== 'wait') finish(immediate);
   });
@@ -300,7 +335,7 @@ class AutoLoginRunner {
     const parsed = webUrl(url);
     const site = this.manager.plugin.store.getSiteLoginForUrl(url);
     if (parsed?.protocol !== 'https:' || !site || !inDomain(url, site.domain)) return false;
-    if (bareManningLogin(url)) return false;
+    if (bareManningLogin(url) || inDomain(url, 'youtube.com') || inDomain(url, 'youtu.be')) return false;
     const key = site.domain.toLowerCase();
     if (this.locks.has(key) || this.now() < (this.cooldowns.get(key) || 0)) return false;
     this.locks.add(key);
@@ -428,6 +463,10 @@ class ShakthiWebView extends ItemView {
 
   async setState(state, result) {
     const previous = this.state;
+    if (previous.url !== state.url || previous.id !== state.id) {
+      this.lectureLogin = null;
+      this.lectureChecked = null;
+    }
     const { bundleId, ...saved } = state;
     this.state = { ...saved, classroomId: saved.classroomId ?? bundleId, startUrl: state.startUrl || state.url };
     const targetUrl = webUrl(state.url);
@@ -466,7 +505,16 @@ class ShakthiWebView extends ItemView {
     if (!target || !this.wv) return;
     try {
       if (this.attached) void this.wv.loadURL(target.href).catch(() => {});
-      else this.wv.setAttribute('src', target.href);
+      else {
+        // Obsidian may supply the initial URL after onOpen. Set this before the first src.
+        if (inDomain(target, 'youtube.com') || inDomain(target, 'youtu.be')) {
+          const prefs = this.wv.getAttribute('webpreferences') || '';
+          if (!prefs.includes('autoplayPolicy=')) {
+            this.wv.setAttribute('webpreferences', prefs + ',autoplayPolicy=document-user-activation-required');
+          }
+        }
+        this.wv.setAttribute('src', target.href);
+      }
     } catch {}
   }
 
@@ -487,6 +535,9 @@ class ShakthiWebView extends ItemView {
 
   async requestLogin() {
     const url = this.currentUrl();
+    if (inDomain(url, 'youtube.com') || inDomain(url, 'youtu.be')) {
+      return this.manager.openVivaldiImport();
+    }
     if (bareManningLogin(url)) {
       const book = [this.pendingTargetUrl, this.lastReadingUrl, this.state.url, this.state.startUrl]
         .map(webUrl).find(candidate => candidate?.origin === 'https://livebook.manning.com' &&
@@ -496,6 +547,7 @@ class ShakthiWebView extends ItemView {
       this.navigate(book?.href || 'https://livebook.manning.com/');
       return;
     }
+    if (await handleLectureLogin(this, url, true)) return;
     if (await this.manager.login.run(this, url, true)) return;
     if (this.closed || this.teaching || this.currentUrl() !== url) return;
     const site = this.plugin.store.getSiteLoginForUrl(url);
@@ -537,7 +589,7 @@ class ShakthiWebView extends ItemView {
     this.furthest = this.button(toolbar, 'Jump to furthest position', () =>
       this.plugin.memory?.restoreWebviewState(this.wv, this.websiteEntry(), { useFurthest: true }), 'arrow-down-to-line');
     this.furthest.hidden = true;
-    this.chapterBtn = this.button(toolbar, 'Open or create chapter note', () => this.openCurrentChapterNote(), 'notebook-pen');
+    this.chapterBtn = this.button(toolbar, 'Open or create note', () => this.openCurrentChapterNote(), 'notebook-pen');
     this.chapterBtn.hidden = true;
     this.addButton = this.button(toolbar, 'Add to classroom', () => this.addBookmark(), 'plus');
     this.addButton.hidden = true;
@@ -587,6 +639,13 @@ class ShakthiWebView extends ItemView {
       menu.showAtPosition({ x: bounds.left, y: bounds.bottom });
     }, 'ellipsis');
     more.setAttribute('aria-haspopup', 'menu');
+    this.youtubeAuthRow = root.createDiv({ cls: 'shakthi-youtube-signed-out' });
+    this.youtubeAuthRow.hidden = true;
+    this.youtubeAuthRow.createSpan({ text: 'YouTube is signed out in Shakti.' });
+    const importBtn = this.youtubeAuthRow.createEl('button', { text: 'Import from Vivaldi', attr: { type: 'button' } });
+    importBtn.addEventListener('click', () => this.plugin.run(() => this.manager.openVivaldiImport()));
+    const dismissBtn = this.youtubeAuthRow.createEl('button', { text: 'Dismiss', attr: { type: 'button' } });
+    dismissBtn.addEventListener('click', () => this.manager.dismissYoutubeSignedOutRows());
     this.drawer = root.createDiv({ cls: 'shakthi-login-drawer' });
     this.drawer.hidden = true;
 
@@ -601,6 +660,7 @@ class ShakthiWebView extends ItemView {
     this.drawer.before(this.extras.bar);
     wv.addEventListener('did-start-navigation', event => {
       if (event.isMainFrame === false || event.isSameDocument) return;
+      void wv.executeJavaScript(`(${clearLectureAutoplayGuard})()`).catch(() => {});
       this.ready = false;
       this.loadedPageKey = null;
       this.refreshMembership();
@@ -645,6 +705,10 @@ class ShakthiWebView extends ItemView {
   async pageReady({ inPage = false } = {}) {
     const url = this.currentUrl();
     if (!url || this.closed) return;
+    if (resourceKey(webUrl(url))?.startsWith('youtube:')) {
+      await this.wv.executeJavaScript(`(${pauseOnLoad})()`).catch(() => {});
+    }
+    void this.manager.syncYoutubeSignedOutRow(this, url).catch(() => {});
     this.loadedPageKey = pageKey(url);
     this.urlInput.value = url;
     this.ready = true;
@@ -653,6 +717,9 @@ class ShakthiWebView extends ItemView {
     if (await this.tryLogin() || this.currentUrl() !== url || this.closed) return;
     const entry = this.websiteEntry();
     if (!isSameBookOrCourse(entry.startUrl || entry.url, url)) return;
+    if (entry.course && inDomain(url, 'youtube.com') && webUrl(url).pathname === '/watch') {
+      await this.wv.insertCSS?.('ytd-watch-flexy #comments, ytd-watch-flexy #secondary, ytd-watch-flexy #related { display:none !important } ytd-watch-flexy #primary { max-width:100% !important }')?.catch(() => {});
+    }
     this.lastReadingUrl = url;
     if (!inPage && this.pendingInitialRestore) {
       this.pendingInitialRestore = false;
@@ -677,6 +744,15 @@ class ShakthiWebView extends ItemView {
       this.chapterBtn.hidden = true;
       return;
     }
+    if (entry.course) {
+      const item = entry.course.items.find(row => row.id === require('./lecture-progress').lectureKey(url));
+      this.chapterBtn.hidden = !item;
+      if (item) {
+        this.chapterBtn.title = (item.note ? 'Open note: ' : 'Create note: ') + item.title;
+        this.chapterBtn.setAttribute('aria-label', this.chapterBtn.title);
+      }
+      return;
+    }
     let source;
     try { source = sourceInfo(entry); } catch { this.chapterBtn.hidden = true; return; }
     const folder = bookNotes.folder(source);
@@ -686,7 +762,7 @@ class ShakthiWebView extends ItemView {
     }
     const suggested = bookNotes.suggestedChapterTitle(url, this.wv?.getTitle?.() || '', source.name);
     const match = bookNotes.matchChapterNote(folder, suggested, url);
-    const label = match ? `Open note: ${match.basename}` : `Create chapter note${suggested ? ': ' + suggested : ''}`;
+    const label = match ? `Open note: ${match.basename}` : `New note${suggested ? ': ' + suggested : ''}`;
     this.chapterBtn.title = label;
     this.chapterBtn.setAttribute('aria-label', label);
     this.chapterBtn.hidden = false;
@@ -698,6 +774,11 @@ class ShakthiWebView extends ItemView {
     const entry = this.websiteEntry();
     const url = this.currentUrl();
     if (!bookNotes || !room || !entry) return;
+    if (entry.course) {
+      const item = entry.course.items.find(row => row.id === require('./lecture-progress').lectureKey(url));
+      if (item) return require('./course').createLectureNote(this.plugin, room, entry, item);
+      return;
+    }
     const source = sourceInfo(entry);
     const folder = bookNotes.folder(source);
     if (!folder) return this.plugin.explorer?.promptBookNotes(room, entry, true);
@@ -712,7 +793,8 @@ class ShakthiWebView extends ItemView {
     if (!url || this.closed || this.teaching) return false;
     // Never interrupt a service callback before Manning consumes its ticket.
     if (inDomain(url, 'manning.com') && webUrl(url).searchParams.has('ticket')) return true;
-    if (this.pendingTargetUrl && this.loginSubmitted && !isAuthUrl(url)) {
+    if (await handleLectureLogin(this, url)) return true;
+    if (!this.lectureLogin && this.pendingTargetUrl && this.loginSubmitted && !isAuthUrl(url)) {
       const site = this.plugin.store.getSiteLoginForUrl(this.pendingTargetUrl);
       if (site && inDomain(url, site.domain)) {
         const target = this.pendingTargetUrl;
@@ -738,7 +820,7 @@ class ShakthiWebView extends ItemView {
     if (!this.ready || this.closed || this.httpError || this.capturing || this.restoring || !this.plugin.memory) return;
     const wv = this.wv;
     const url = this.currentUrl();
-    if (!url || isAuthUrl(url)) return;
+    if (!url || isAuthUrl(url) || this.lectureLogin) return;
     if (this.originalOnly && url === this.state.url) return;
     this.capturing = true;
     try {
@@ -881,11 +963,39 @@ class WebviewManager {
     this.login = new AutoLoginRunner(this);
     this.views = new Set();
     this.native = new Map();
+    this.youtubePromptDismissed = false;
+  }
+
+  openVivaldiImport(deps) {
+    return openVivaldiImportDialog(this.plugin, this, deps);
+  }
+
+  dismissYoutubeSignedOutRows() {
+    this.youtubePromptDismissed = true;
+    this.hideYoutubeSignedOutRows();
+  }
+
+  hideYoutubeSignedOutRows() {
+    for (const view of this.views) {
+      if (view.youtubeAuthRow) view.youtubeAuthRow.hidden = true;
+    }
+  }
+
+  async syncYoutubeSignedOutRow(view, url, deps = {}) {
+    if (!view?.youtubeAuthRow) return;
+    const show = await shouldShowYoutubeSignedOutRow(url, {
+      dismissed: this.youtubePromptDismissed,
+      ...deps,
+    });
+    if (!view.closed && view.currentUrl() === url) {
+      view.youtubeAuthRow.hidden = !show;
+    }
   }
 
   registerView() {
     const plugin = this.plugin;
     const { workspace } = plugin.app;
+    applyVivaldiUserAgent();
     plugin.registerView(VIEW_TYPE_SHAKTHI_WEB, leaf => new ShakthiWebView(leaf, this));
     const label = 'Add to classroom';
     const buttons = new Map();
@@ -927,7 +1037,7 @@ class WebviewManager {
         const toolbar = view.getViewType() === 'webviewer' &&
           view.contentEl?.querySelector('.webviewer-toolbar, .webviewer-header, .webviewer-navbar');
         if (toolbar) {
-          const chBtn = view.addAction('notebook-pen', 'Open or create chapter note',
+          const chBtn = view.addAction('notebook-pen', 'Open or create note',
             () => plugin.run(() => this.openNativeChapterNote(view)));
           chBtn.hidden = true;
           toolbar.append(chBtn);
@@ -979,6 +1089,8 @@ class WebviewManager {
       if (!checking) view.extras.openFind();
       return true;
     } });
+    plugin.addCommand({ id: 'import-vivaldi-cookies', name: 'Import Vivaldi cookies',
+      callback: () => plugin.run(() => this.openVivaldiImport()) });
     plugin.addCommand({ id: 'add-browser-page', name: label, checkCallback: checking => {
       const view = (workspace.activeLeaf ?? workspace.getMostRecentLeaf?.())?.view;
       if (!supported(view)) return false;
@@ -1040,6 +1152,15 @@ class WebviewManager {
       chBtn.hidden = true;
       return;
     }
+    if (entry.course) {
+      const item = entry.course.items.find(row => row.id === require('./lecture-progress').lectureKey(url));
+      chBtn.hidden = !item;
+      if (item) {
+        chBtn.title = (item.note ? 'Open note: ' : 'Create note: ') + item.title;
+        chBtn.setAttribute('aria-label', chBtn.title);
+      }
+      return;
+    }
     let source;
     try { source = sourceInfo(entry); } catch { chBtn.hidden = true; return; }
     const folder = bookNotes.folder(source);
@@ -1050,7 +1171,7 @@ class WebviewManager {
     const title = reader?.wv?.getTitle?.() || view.getDisplayText?.() || '';
     const suggested = bookNotes.suggestedChapterTitle(url, title, source.name);
     const match = bookNotes.matchChapterNote(folder, suggested, url);
-    const label = match ? `Open note: ${match.basename}` : `Create chapter note${suggested ? ': ' + suggested : ''}`;
+    const label = match ? `Open note: ${match.basename}` : `New note${suggested ? ': ' + suggested : ''}`;
     chBtn.title = label;
     chBtn.setAttribute?.('aria-label', label);
     chBtn.hidden = false;
@@ -1063,6 +1184,11 @@ class WebviewManager {
     const entry = reader?.websiteEntry?.();
     const url = reader?.currentUrl?.();
     if (!bookNotes || !room || !entry) return;
+    if (entry.course) {
+      const item = entry.course.items.find(row => row.id === require('./lecture-progress').lectureKey(url));
+      if (item) return require('./course').createLectureNote(this.plugin, room, entry, item);
+      return;
+    }
     const source = sourceInfo(entry);
     const folder = bookNotes.folder(source);
     if (!folder) return this.plugin.explorer?.promptBookNotes(room, entry, true);
@@ -1173,4 +1299,4 @@ class WebviewManager {
   }
 }
 
-module.exports = { WebviewManager, ShakthiWebView, CredentialResolver, AutoLoginRunner, VIEW_TYPE_SHAKTHI_WEB, isSameBookOrCourse, isAuthUrl, studyUrl };
+module.exports = { WebviewManager, ShakthiWebView, CredentialResolver, AutoLoginRunner, VIEW_TYPE_SHAKTHI_WEB, isSameBookOrCourse, sameReaderResource, isAuthUrl, studyUrl };

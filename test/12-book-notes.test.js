@@ -134,3 +134,30 @@ test('date tracking writes once per day and only to opted-in notes', async () =>
   assert.equal(writes, 1);
   assert.equal(frontmatter['study-dates'].length, 1);
 });
+
+test('index preview lists clickable notes without creating a file until saved', async () => {
+  const { renderIndex, findIndex } = require('../src/lib/book-index');
+  const { plugin, notes, room, vault, files, opened } = fixture();
+  const folder = ROOT + '/Agents';
+  vault.createFolder(ROOT);
+  vault.createFolder(folder);
+  const note = vault.create(folder + '/Chapter 5.md', 'Planning');
+  const book = { label: 'Agents', folder, files: [note] };
+  const controls = [];
+  let save;
+  plugin.bookNotes = notes;
+  renderIndex({ createEl(tag, opts) { opts.dataset = {}; controls.push(opts); return opts; } }, {
+    book, explorer: { plugin, run: fn => fn() },
+    action(parent, key, icon, label, click) { assert.equal(label, 'Save as Markdown'); save = click; },
+    openIndex: () => notes.open(room, 'Agents.pdf', 'Agents'),
+  });
+  assert.equal(findIndex(plugin, book), null);
+  assert.equal(files.size, 3);
+  await controls.find(c => c.text === note.basename).onclick();
+  assert.deepEqual(opened, [note.path]);
+  await save();
+  const index = findIndex(plugin, book);
+  assert.ok(index.text.includes('|Chapter 5]]'));
+  assert.equal(findIndex(plugin, { label: 'Agents' }), index);
+  assert.equal(findIndex(plugin, { label: 'Agents', folder: ROOT + '/Other' }), null);
+});

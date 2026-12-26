@@ -94,3 +94,143 @@ test('setClassroomArchived hides active classroom cleanly without deleting data 
   assert.equal(explorer.hidden, true);
   assert.equal(exited, 4);
 });
+
+test('promptClassroomAppearance renders color swatches, live-previews tone/icon on the classroom list, and reverts on cancel', async () => {
+  const Module = require('node:module');
+  const orig = Module._load;
+  let lastModal, dropChange, buttons = [];
+  function makeNode() {
+    const children = [];
+    const attrs = {};
+    const node = {
+      dataset: {},
+      children,
+      createEl(tag, opts = {}) {
+        const child = makeNode();
+        child.tagName = tag;
+        child.cls = opts.cls;
+        if (opts.attr) {
+          for (const [k, v] of Object.entries(opts.attr)) {
+            attrs[k] = v;
+            if (k.startsWith('data-')) child.dataset[k.slice(5)] = v;
+          }
+        }
+        children.push(child);
+        return child;
+      },
+      createDiv(opts) { return node.createEl('div', opts); },
+      createSpan(opts) { return node.createEl('span', opts); },
+      setAttribute(k, v) { attrs[k] = v; },
+      getAttribute(k) { return attrs[k]; },
+      querySelectorAll(sel) {
+        const cls = sel.replace(/^\./, '');
+        const found = [];
+        const walk = n => {
+          for (const c of n.children || []) {
+            if (c.cls === cls) found.push(c);
+            walk(c);
+          }
+        };
+        walk(node);
+        return found;
+      },
+    };
+    return node;
+  }
+  class FakeModal {
+    constructor() {
+      this.contentEl = makeNode();
+      this.modalEl = { addClass() {} };
+      lastModal = this;
+    }
+    setTitle() {}
+    open() {}
+    close() { this.onClose?.(); }
+  }
+  class FakeSetting {
+    constructor(parent) {
+      this.controlEl = parent.createDiv({ cls: 'setting-item-control' });
+    }
+    setName() { return this; }
+    addDropdown(cb) {
+      const drop = {
+        addOption() { return drop; },
+        setValue() { return drop; },
+        onChange(fn) { dropChange = fn; return drop; },
+      };
+      cb(drop);
+      return this;
+    }
+    addButton(cb) {
+      const b = {
+        setButtonText(t) { b.text = t; return b; },
+        setCta() { return b; },
+        onClick(fn) { b.click = fn; return b; },
+      };
+      cb(b);
+      buttons.push(b);
+      return this;
+    }
+  }
+  let ExplorerManager;
+  try {
+    Module._load = function (id, ...args) {
+      if (id === 'obsidian') return { Menu: class {}, Notice: class {}, Modal: FakeModal, Setting: FakeSetting, setIcon() {}, FuzzySuggestModal: class {} };
+      return orig.call(this, id, ...args);
+    };
+    delete require.cache[require.resolve('../src/lib/explorer')];
+    ({ ExplorerManager } = require('../src/lib/explorer'));
+  } finally { Module._load = orig; }
+
+  const room = { id: 'r1', name: 'Context Engineering', icon: 'book-open', tone: 'course' };
+  let saved = 0, refreshed = 0;
+  const explorer = new ExplorerManager({
+    app: { workspace: {} },
+    store: { data: { classrooms: [room] }, save: async () => { saved++; } },
+    layout: {},
+  });
+  explorer.refresh = () => { refreshed++; };
+
+  explorer.promptClassroomAppearance(room);
+  const swatches = lastModal.contentEl.querySelectorAll('.sh-tone-swatch');
+  assert.equal(swatches.length, 5);
+
+  const videoSwatch = swatches.find(s => s.dataset.tone === 'video');
+  videoSwatch.onclick();
+  assert.equal(room.tone, 'video');
+  assert.equal(videoSwatch.getAttribute('aria-pressed'), 'true');
+  assert.equal(refreshed, 1);
+  assert.equal(saved, 0);
+
+  dropChange('brain');
+  assert.equal(room.icon, 'brain');
+  assert.equal(refreshed, 2);
+
+  // Cancel reverts the live preview back to the original icon and tone
+  buttons.find(b => b.text === 'Cancel').click();
+  assert.equal(room.tone, 'course');
+  assert.equal(room.icon, 'book-open');
+  assert.equal(saved, 0);
+  assert.equal(refreshed, 3);
+
+  // Saving persists the previewed tone
+  buttons = [];
+  explorer.promptClassroomAppearance(room);
+  lastModal.contentEl.querySelectorAll('.sh-tone-swatch').find(s => s.dataset.tone === 'video').onclick();
+  await buttons.find(b => b.text === 'Save').click();
+  assert.equal(room.tone, 'video');
+  assert.equal(saved, 1);
+});
+
+test('cover paste reads browser images when Electron has no clipboard and prefers paste files', async () => {
+  const { readClipboardCover } = require('../src/lib/classroom-style');
+  const png = 'data:image/png;base64,YQ==';
+  const electron = { nativeImage: { createFromBuffer: bytes => ({ toDataURL: () => 'data:image/png;base64,' + bytes.toString('base64') }) } };
+  const file = new Blob(['a'], { type: 'image/png' });
+  const clipboard = { read: async () => [{ types: ['text/plain', 'image/png'], getType: () => file }] };
+  assert.equal(await readClipboardCover(null, clipboard, electron), png);
+  const denied = { read: async () => { throw Error('denied'); } };
+  assert.equal(await readClipboardCover(file, denied, electron), png);
+  await assert.rejects(readClipboardCover(null, denied, electron), /Cannot read/);
+  assert.equal(await readClipboardCover(null, { read: async () => [] }, electron), null);
+});

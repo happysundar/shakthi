@@ -9,13 +9,10 @@ const { classroomStyle, readClipboardCover, TONES, TONE_LABELS, ICON_CHOICES } =
 const { randomUUID } = require('node:crypto');
 
 // 100x100 viewBox SVG inner content for Obsidian addIcon('shakthi-trident', ...)
-const TRIDENT_SVG_INNER = `<g fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
-  <line x1="50" y1="10" x2="50" y2="92"/>
-  <polyline points="41,22 50,8 59,22"/>
-  <path d="M22,22 C20,44 33,54 50,54 C67,54 80,44 78,22"/>
-  <polyline points="15,31 22,19 30,29"/>
-  <polyline points="70,29 78,19 85,31"/>
-  <line x1="36" y1="68" x2="64" y2="68"/>
+const TRIDENT_SVG_INNER = `<g stroke="none">
+  <circle cx="50" cy="50" r="48" fill="#00766c"/>
+  <path fill="#fff" d="M46 84V61Q18 56 17 29L29 37Q33 48 46 50V34L38 29 50 11 62 29 54 34V50Q67 48 71 37L83 29Q82 56 54 61V84Z"/>
+  <path fill="#ffd265" d="M11 61Q32 62 43 82Q21 82 11 61M89 61Q68 62 57 82Q79 82 89 61"/>
 </g>`;
 
 function prependIcon(el, key) {
@@ -46,21 +43,6 @@ function classifyVaultItem(file) {
   return 'notePaths';
 }
 
-function collectFolderFiles(vault, folderPath) {
-  const folder = vault?.getAbstractFileByPath?.(folderPath);
-  const results = [];
-  const visit = node => {
-    if (!node) return;
-    if (Array.isArray(node.children)) {
-      for (const child of node.children) visit(child);
-    } else if (node.path) {
-      results.push(node);
-    }
-  };
-  visit(folder);
-  return results.sort((a, b) => a.path.localeCompare(b.path));
-}
-
 class ExplorerManager {
   constructor(plugin) {
     this.plugin = plugin;
@@ -76,6 +58,10 @@ class ExplorerManager {
     const { workspace } = this.plugin.app;
     workspace.onLayoutReady(() => this.refresh(true));
     this.plugin.registerEvent(workspace.on('layout-change', () => this.refresh()));
+    this.plugin.registerEvent(this.plugin.app.vault.on('modify', file => {
+      if (file.extension === 'pdf' && this.plugin.getActiveClassroom()?.pdfPaths.includes(file.path))
+        this.refresh(true);
+    }));
     this.plugin.registerEvent(workspace.on('file-menu', (menu, file) => this.addFileMenu(menu, file)));
     this.plugin.registerEvent(workspace.on('editor-menu', (menu, _editor, view) => {
       if (view?.file) this.addFileMenu(menu, view.file);
@@ -114,13 +100,16 @@ class ExplorerManager {
     const { app, store } = this.plugin;
     for (const view of this.plugin.webviewManager.views) view.refreshMembership();
     const classroom = store.getClassroom(store.data.activeClassroomId);
+    if (this.courseDraft && !classroom?.websites.includes(this.courseDraft.site)) this.courseDraft = null;
     if (classroom?.id !== this.previousId) {
       if (classroom) this.hidden = false;
       this.peekAllFiles = false;
       this.page = null;
+      this.courseDraft = null;
       this.selectedDate = null;
       this.openFolders.clear();
       this.expandedBooks.clear();
+      this.focusBook = this.currentChapter = null;
       this.closedGroups = new Set(['Done']);
     }
     this.previousId = classroom?.id;
@@ -141,10 +130,12 @@ class ExplorerManager {
       if (this.hidden) continue;
       const panelKey = JSON.stringify([
         store.data.classrooms.map(({ id, name, icon, tone, cover, archived }) => [id, name, icon, tone, cover?.length || 0, archived]),
-        classroom?.id, Boolean(classroom?.manualLayout), this.peekAllFiles, classroom?.paperPreset, classroom?.paperOverlayOnReader,
-        classroom?.websites.map(({ id, title, url, videoTime, browser }) => [id, title, url, videoTime, browser]),
+        classroom?.id, Boolean(classroom?.manualLayout), classroom?.savedLayout?.mode, this.peekAllFiles, classroom?.paperPreset, classroom?.paperOverlayOnReader,
+        classroom?.websites.map(({ id, title, url, videoTime, browser, course, asLink }) => [id, title, url, course ? course.refreshed : videoTime, browser, !!asLink]),
         classroom?.pdfPaths, classroom?.pdfStates, classroom?.canvasPaths, classroom?.notePaths, classroom?.folderPaths,
-        classroom?.doneMaterials, classroom?.removedMaterials, [...this.openFolders],
+        classroom?.websites.filter(site => site.course).map(site => Object.entries(site.lectures || {})
+          .map(([key, record]) => [key, record.override, record.automatic, !!record.ranges?.length])),
+        classroom?.pdfChapters, classroom?.chapterDirs, classroom?.chapterNotes, classroom?.supplements, classroom?.topicLinks, classroom?.doneMaterials, classroom?.removedMaterials, [...this.openFolders],
       ]);
       if (force || attached || entry.panelKey !== panelKey) {
         entry.panelKey = panelKey;
@@ -168,6 +159,7 @@ class ExplorerManager {
     if (!entry) return;
     this.views.delete(view);
     entry.container.classList.remove('shakthi-hide-native-tree');
+    entry.panel.disposeIndex?.();
     entry.panel.remove();
   }
 
@@ -183,7 +175,10 @@ class ExplorerManager {
   }
 
   render(panel, classroom) {
+    panel.disposeIndex?.();
+    panel.disposeIndex = null;
     const previous = panel.contains(panel.ownerDocument.activeElement) && panel.ownerDocument.activeElement;
+    const scrollTop = panel.parentElement?.scrollTop;
     const focusKey = previous?.dataset?.shakthiControl;
     panel.classList.toggle('sh-hide-toolbar', !this.peekAllFiles && Boolean(classroom || this.page === 'classrooms'));
     panel.replaceChildren();
@@ -210,8 +205,8 @@ class ExplorerManager {
       this.refresh(true);
     };
     const shortcuts = header.createDiv({ cls: 'sh-shortcuts' });
-    const shortcut = (key, icon, label, handler) => {
-      const button = action(shortcuts, key, icon, '', handler);
+    const shortcut = (key, icon, label, handler, parent = shortcuts) => {
+      const button = action(parent, key, icon, '', handler);
       button.title = label;
       button.setAttribute('aria-label', label);
       return button;
@@ -222,21 +217,46 @@ class ExplorerManager {
     const calendar = shortcut('activity', 'calendar-days', activity ? 'Close activity' : 'Activity',
       () => show(activity ? null : 'activity'));
     calendar.setAttribute('aria-pressed', String(activity));
-    const tools = shortcut('tools', 'sliders-horizontal', 'Tools');
-    this.renderTools(panel, tools, classroom, action);
     if (classroom) {
-      const saveBtn = shortcut('save-layout', 'save', 'Save layout', async () => {
-        saveBtn.disabled = true;
+      const save = shortcut('save-layout', 'save', 'Save layout', async () => {
+        save.disabled = true;
         try {
           await layout.saveLayout(classroom.id);
           new Notice('Saved layout for ' + classroom.name);
-        } finally {
-          saveBtn.disabled = false;
-        }
+        } finally { save.disabled = false; }
       });
+      const full = classroom.savedLayout?.mode === 'full';
+      shortcut('layout', full ? 'columns-2' : 'square', full ? 'Split into notes and reading' : 'Use full pane',
+        () => layout.toggleLayout());
     }
     shortcut('new', 'plus', 'New classroom', () => this.promptNewClassroom());
-    shortcut('exit', classroom ? 'log-out' : 'x', classroom ? 'Exit classroom' : 'Close Shakthi', () => this.exitShakthi());
+    const newBtn = shortcuts.querySelector('[data-shakthi-control="new"]');
+    if (newBtn) {
+      newBtn.ondragover = event => {
+        if (!this.libraryDrag?.item?.field) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = event.altKey ? 'copy' : 'move';
+        newBtn.dataset.linkHint = 'New';
+      };
+      newBtn.ondragleave = () => { delete newBtn.dataset.linkHint; };
+      newBtn.ondrop = event => {
+        delete newBtn.dataset.linkHint;
+        const drag = this.libraryDrag;
+        if (!drag?.item?.field) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.libraryDrag = null;
+        panel.classList?.remove('sh-dragging');
+        const op = event.altKey ? 'copy' : 'move';
+        this.run(() => this.createClassroomFromMaterial(drag.room, drag.item.field, drag.item.value, op, drag.item.title));
+      };
+    }
+    const appControls = shortcuts.createDiv({ cls: 'sh-app-controls' });
+    const tools = shortcut('tools', 'settings', 'Preferences', null, appControls);
+    this.renderTools(panel, tools, classroom, action);
+    shortcut('exit', 'x', classroom ? 'Exit classroom and close Shakthi' : 'Close Shakthi',
+      () => this.exitShakthi(), appControls);
     if (this.page === 'logs') {
       const line = panel.createDiv({ cls: 'sh-count' });
       line.createEl('strong', { text: 'Logs' });
@@ -284,14 +304,34 @@ class ExplorerManager {
             event.dataTransfer?.setData('text/plain', room.id);
           };
           choice.ondragover = event => {
+            if (this.libraryDrag?.item?.field && this.libraryDrag.room !== room) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.dataTransfer) event.dataTransfer.dropEffect = event.altKey ? 'copy' : 'move';
+              choice.dataset.linkHint = (event.altKey ? 'Copy to ' : 'Move to ') + room.name;
+              return;
+            }
             if (!this.draggedRoomId || this.draggedRoomId === room.id) return;
             event.preventDefault();
             choice.addClass('sh-drag-over');
           };
-          choice.ondragleave = () => choice.removeClass?.('sh-drag-over');
-          choice.ondrop = event => {
-            event.preventDefault();
+          choice.ondragleave = () => {
+            delete choice.dataset.linkHint;
             choice.removeClass?.('sh-drag-over');
+          };
+          choice.ondrop = event => {
+            delete choice.dataset.linkHint;
+            choice.removeClass?.('sh-drag-over');
+            if (this.libraryDrag?.item?.field && this.libraryDrag.room !== room) {
+              event.preventDefault();
+              event.stopPropagation();
+              const drag = this.libraryDrag;
+              this.libraryDrag = null;
+              const op = event.altKey ? 'copy' : 'move';
+              this.page = null;
+              this.run(() => this.changeMaterial(drag.room, drag.item.field, drag.item.value, op, room));
+              return;
+            }
             const fromId = this.draggedRoomId;
             this.draggedRoomId = null;
             if (fromId && fromId !== room.id) this.run(() => this.reorderClassroomTo(fromId, room.id));
@@ -302,7 +342,7 @@ class ExplorerManager {
         choice.onpaste = event => {
           event.preventDefault();
           event.stopPropagation();
-          this.run(() => this.pasteClassroomCover(room));
+          this.pasteCoverEvent(event, room);
         };
         if (active) {
           choice.setAttribute('aria-current', 'true');
@@ -336,18 +376,83 @@ class ExplorerManager {
     }
     picker.createSpan({ cls: 'sh-class-name', text: classroom.name });
     picker.onclick = () => this.run(() => this.showClassrooms());
+    picker.ondragover = event => {
+      if (!this.libraryDrag?.item?.field) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = event.altKey ? 'copy' : 'move';
+      picker.dataset.linkHint = event.altKey ? 'Copy to classroom…' : 'Move to classroom…';
+      if (tray) tray.hidden = false;
+    };
+    picker.ondragleave = event => {
+      if (event?.relatedTarget && picker.contains?.(event.relatedTarget)) return;
+      delete picker.dataset.linkHint;
+    };
+    picker.ondrop = event => {
+      delete picker.dataset.linkHint;
+      const drag = this.libraryDrag;
+      if (!drag?.item?.field) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.libraryDrag = null;
+      panel.classList?.remove('sh-dragging');
+      const op = event.altKey ? 'copy' : 'move';
+      this.run(() => this.createClassroomFromMaterial(drag.room, drag.item.field, drag.item.value, op, drag.item.title));
+    };
     picker.oncontextmenu = event => this.openClassroomMenu(event, classroom, activeRooms, picker.ownerDocument);
     picker.onpaste = event => {
       event.preventDefault();
       event.stopPropagation();
-      this.run(() => this.pasteClassroomCover(classroom));
+      this.pasteCoverEvent(event, classroom);
     };
     setIcon(picker.createSpan({ cls: 'sh-arrow' }), 'chevron-down');
+    const tray = panel.createDiv({ cls: 'sh-drop-tray' });
+    tray.hidden = true;
+    const bindTrayTarget = (btn, targetRoom) => {
+      btn.ondragover = event => {
+        if (!this.libraryDrag?.item?.field) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = event.altKey ? 'copy' : 'move';
+        btn.dataset.linkHint = targetRoom
+          ? (event.altKey ? 'Copy to ' : 'Move to ') + targetRoom.name
+          : (event.altKey ? 'Copy to new classroom' : 'Create new classroom');
+      };
+      btn.ondragleave = event => {
+        if (event?.relatedTarget && btn.contains?.(event.relatedTarget)) return;
+        delete btn.dataset.linkHint;
+      };
+      btn.ondrop = event => {
+        delete btn.dataset.linkHint;
+        const drag = this.libraryDrag;
+        if (!drag?.item?.field) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.libraryDrag = null;
+        tray.hidden = true;
+        panel.classList?.remove('sh-dragging');
+        const op = event.altKey ? 'copy' : 'move';
+        if (targetRoom) this.run(() => this.changeMaterial(drag.room, drag.item.field, drag.item.value, op, targetRoom));
+        else this.run(() => this.createClassroomFromMaterial(drag.room, drag.item.field, drag.item.value, op, drag.item.title));
+      };
+    };
+    const newTrayBtn = action(tray, 'drop-new-room', 'plus', 'New classroom', null);
+    newTrayBtn.classList.add('sh-drop-target');
+    bindTrayTarget(newTrayBtn, null);
+    for (const room of activeRooms) {
+      if (room.id === classroom.id) continue;
+      const roomStyle = classroomStyle(room);
+      const roomBtn = action(tray, 'drop-room-' + room.id, roomStyle.icon, room.name, null);
+      roomBtn.classList.add('sh-drop-target');
+      roomBtn.dataset.tone = roomStyle.tone;
+      bindTrayTarget(roomBtn, room);
+    }
 
     if (activity) {
       renderCalendar(panel.createDiv({ cls: 'sh-calendar' }), this, classroom);
     } else if (this.page === 'add') {
       action(panel, 'back', 'arrow-left', 'Back to classroom', () => show(null));
+      action(panel, 'course', 'list-video', 'Add course', () => this.editWebsite(classroom, null, null, true));
       action(panel, 'link', 'globe', 'Website or video', () => this.promptAddWebsite(classroom.id));
       action(panel, 'file', 'folder-open', 'Note, PDF, canvas or folder', () => this.pickMaterial(classroom.id));
     } else if (this.page) {
@@ -358,11 +463,12 @@ class ExplorerManager {
     }
     const controls = [...panel.querySelectorAll('[data-shakthi-control]')];
     if (focusKey) (controls.find(el => el.dataset.shakthiControl === focusKey) ??
-      controls.find(el => el.dataset.shakthiControl === (this.page ? 'back' : 'add')))?.focus();
+      controls.find(el => el.dataset.shakthiControl === (this.page ? 'back' : 'add')))?.focus({ preventScroll: true });
+    if (panel.parentElement && scrollTop && !this.page) panel.parentElement.scrollTop = scrollTop;
   }
 
   renderTools(panel, trigger, classroom, action) {
-    const menu = panel.createDiv({ cls: 'sh-tools', attr: { popover: 'auto', role: 'group', 'aria-label': 'Tools' } });
+    const menu = panel.createDiv({ cls: 'sh-tools', attr: { popover: 'auto', role: 'group', 'aria-label': 'Preferences' } });
     trigger.type = 'button';
     trigger.popoverTargetElement = menu;
     menu.addEventListener('beforetoggle', event => {
@@ -399,30 +505,22 @@ class ExplorerManager {
       this.refresh(true);
     });
     if (!classroom) return logs();
-    item('font', 'type', 'Note font · ' + (classroom.noteFont || 'Vault'), () =>
-      require('./study-options').fontOptions(this, classroom));
-    const save = item('save-layout', 'save', 'Save layout', async () => {
-      save.disabled = true;
-      try {
-        await layout.saveLayout(classroom.id);
-        new Notice('Saved layout for ' + classroom.name);
-      } finally {
-        save.disabled = false;
-      }
-    });
     const restore = item('restore-layout', 'history', 'Restore saved layout', async () => {
       await layout.restoreLayout(classroom.id);
-      new Notice('Restored layout for ' + classroom.name);
+      new Notice('Restored saved layout for ' + classroom.name);
     });
     restore.disabled = !classroom.manualLayout;
     if (restore.disabled) restore.title = 'Save a layout first.';
     item('reset', 'columns-2', 'Reset split layout', () => layout.activateClassroom(classroom.id, { reset: true }));
+    item('font', 'type', 'Note font · ' + (classroom.noteFont || 'Vault'), () =>
+      require('./study-options').fontOptions(this, classroom));
     logs();
   }
 
   renderLibrary(panel, classroom, action, show) {
     const { store, layout, app } = this.plugin;
     const { websites, pdfPaths, notePaths, canvasPaths, folderPaths } = activeMaterials(classroom);
+    const library = require('./classroom-library').libraryFor(this, classroom, { websites, pdfPaths, notePaths, folderPaths });
     const finished = fields.flatMap(field => classroom[field].filter(value => isDone(classroom, value))
       .map(value => ({ field, value })));
     const total = websites.length + pdfPaths.length + notePaths.length + canvasPaths.length + folderPaths.length;
@@ -436,16 +534,18 @@ class ExplorerManager {
     }
     if (!total && !finished.length) {
       panel.createDiv({ text: 'This classroom is empty. Add a book, link, video, note, canvas or folder.' });
-      return;
     }
     const list = panel.createDiv({ cls: 'sh-list' });
     const group = (title, count) => {
-      if (!count && title !== 'Done') return;
+      const alwaysShow = ['Done', 'Books', 'Topic notes'].includes(title);
+      if (!count && !alwaysShow && !['Courses', 'Video and links', 'Folders'].includes(title)) return;
       const section = list.createEl('details');
+      if (!count && !alwaysShow) section.classList.add('sh-drop-only-group');
       section.open = !this.closedGroups.has(title);
       const summary = section.createEl('summary', { text: title });
       prependIcon(summary, 'chevron-right');
       summary.createEl('small', { text: String(count) });
+      library.sectionTarget?.(summary, title);
       section.ontoggle = () => {
         if (section.isConnected) this.closedGroups[section.open ? 'delete' : 'add'](title);
       };
@@ -460,30 +560,76 @@ class ExplorerManager {
       prependIcon(button, icon);
       const text = button.createSpan();
       text.createSpan({ text: title });
-      text.createEl('small', { text: meta });
-      if (field === 'folderPaths') setIcon(button.createSpan({ cls: 'sh-arrow' }), 'chevron-right');
+      const subtitle = text.createEl('small', { text: meta });
+      if (icon === 'folder') setIcon(button.createSpan({ cls: 'sh-arrow' }), 'chevron-right');
       if (icon === 'notebook-pen' || icon === 'panels-top-left') {
-        button.title = 'Open in notes tab · ' + (process.platform === 'darwin' ? '⌘' : 'Ctrl') + '-click to compare';
+        button.title = 'Open in notes tab';
       }
       button.onclick = event => this.run(() => open(event));
       if (!field && icon !== 'book-open') return button;
       const notes = this.plugin.bookNotes;
       const source = icon === 'book-open' || (field === 'websites' && URL.canParse(value.startUrl || value.url))
         ? sourceInfo(value) : null;
-      const getFolder = () => notes.folder(source);
+      const candidate = source && field && library.sources.get(source.key);
+      const resource = candidate?.value === value ? candidate : null;
+      const book = resource && library.books.includes(resource) ? resource : null;
+        const item = resource
+          ? Object.assign(resource, { field, title })
+          : field === 'folderPaths' || (field === 'notePaths' && /\.md$/i.test(value))
+            ? { kind: field === 'folderPaths' ? 'folder' : 'topic', path: value, field, value, title }
+            : field
+              ? { field, value, title, course: Boolean(value?.course), key: value?.course ? 'course:' + value.id : null }
+              : null;
+        if (item) library.drag(button, item);
+      if (book) {
+        wrap.classList.add('sh-library-book');
+        require('./book-focus').renderBookFormats(subtitle, book, setIcon);
+        button.dataset.shakthiControl = 'book-' + book.key;
+        library.target(wrap, book);
+      } else if (value?.course && !isDone(classroom, value)) {
+        library.target(wrap, value);
+      }
+      const getFolder = () => notes.folder(source, classroom);
       const openIndex = () => getFolder() ? this.run(() => notes.open(classroom, value))
         : this.promptBookNotes(classroom, value, false);
       const addNote = () => this.promptBookNotes(classroom, value, true);
-      if (source) {
+      if (book && focused === book) {
+        button.title = 'Open ' + (source.pdf || new URL(source.url).hostname);
+        const { renderBookFocus } = require('./book-focus');
+        renderBookFocus(parent, {
+          book, explorer: this, library, panel, prefix: panel.dataset.bookPrefix, action, openIndex, addNote,
+          renderExtras: body => {
+            for (const extra of book.extras) {
+              if (extra.pdf) fileRow(body, extra.value, 'pdfPaths');
+              else websiteRow(body, extra.value);
+            }
+            if (!book.folder) return;
+            const node = app.vault.getAbstractFileByPath(book.folder);
+            for (const file of require('./folder-items').directChildren(node)) {
+              if (excluded(classroom, file.path)) continue;
+              if (file.children) folderRow(body, file.path, book.folder);
+              else if (!/\.md$/i.test(file.path)) fileRow(body, file.path, null);
+            }
+          },
+        });
+      } else if (book || (value?.course && !isDone(classroom, value))) {
+        wrap.classList.add('sh-outline-head');
+        text.classList.add('sh-outline-label');
+        require('./outline').renderOutline({ explorer: this, room: classroom, material: book || value,
+          button, wrap, icon: setIcon, Menu, library, openBook: open });
+      } else if (source && (!resource || (!book && !library.sources.has(classroom.supplements?.[resource.key])))) {
         renderBookBranch(wrap, {
           title, key: field === 'websites' ? value.id || value.url : value,
           id: `${panel.dataset.bookPrefix}-${branchNumber++}`, expanded: this.expandedBooks,
           icon: setIcon, getFolder, chapters: folder => notes.chapters(folder),
           openIndex, addNote, video: source.video,
-          openNote: (path, event) => this.run(() => layout.openNoteOrCanvasInLeftPane(path, {
-            compare: process.platform === 'darwin' ? event.metaKey : event.ctrlKey,
-          })),
+          openNote: path => this.run(() => layout.openNoteOrCanvasInLeftPane(path)),
         });
+      }
+      if (book && !focused) {
+        const details = action(wrap, 'details-' + book.key, 'book-open', 'Details', () => navigate(book.key));
+        details.classList.add('sh-book-details');
+        details.setAttribute('aria-label', 'Details for ' + title);
       }
       const more = wrap.createEl('button', { cls: 'sh-more', attr: {
         'aria-label': 'Actions for ' + title, 'aria-haspopup': 'menu', title: 'Material actions',
@@ -497,14 +643,70 @@ class ExplorerManager {
         const apply = (op, target) => this.run(() => this.changeMaterial(classroom, field, value, op, target));
         const add = (label, icon, handler) => menu.addItem(item =>
           item.setTitle(label).setIcon(icon).onClick(handler));
-        if (source) {
-          add(getFolder() ? 'Open notes index' : 'Create book notes…', 'book-open-text', openIndex);
-          add(source.video ? 'Create video note…' : 'Create chapter note…', 'file-plus', addNote);
+        if (!completed) library.actions(add, item);
+        if (book && classroom.hiddenOutlineEntries?.[book.key]?.length)
+          add('Show hidden entries', 'eye', () => this.run(() =>
+            require('./outline-tree').setHidden(this, classroom, book.key, [])));
+        if (book && require('./web-outline').publisher(book.url))
+          add('Refresh outline', 'refresh-cw', () => this.run(() =>
+            require('./web-outline').refreshWebBook(this, classroom, book, open)));
+        if (book && !focused) add('Open book', 'book-open-text', () => this.run(open));
+        if (value?.course) {
+          add('Rename course…', 'pencil', () => this.promptRenameMaterialName(classroom, value));
+          if ((value.course.items || []).length > 1) {
+            add('Split lectures into course…', 'scissors', () =>
+              this.promptSplitCoursePicker(classroom, value));
+          }
+          if (value.course.provider === 'youtube' && !this.courseDraft)
+            add('Reorder lectures', 'list-ordered', () => {
+              const original = value.course.items.map(item => item.id);
+              this.courseDraft = { site: value, original, order: [...original] };
+              this.refresh(true);
+            });
+          add('Add resource…', 'plus', () => require('./lecture-materials').promptMaterial(
+            { explorer: this, room: classroom, material: value }, null));
+          add('Open course index', 'book-open-text', () => this.run(() =>
+            layout.openNoteOrCanvasInLeftPane(value.course.folder + '/Index.md')));
+          add('Refresh course', 'refresh-cw', () => this.run(() =>
+            require('./course').refreshCourse(this.plugin, classroom, value)));
+          if (value.course.provider === 'coursera') add('Link existing lecture notes…', 'folder-open', () => {
+            const explorer = this;
+            const picker = new class extends FuzzySuggestModal {
+              getItems() { return app.vault.getAllFolders().filter(folder => folder.path !== '/'); }
+              getItemText(folder) { return folder.path; }
+              onChooseItem(folder) {
+                explorer.run(async () => {
+                  const count = await require('./course').linkNotes(explorer.plugin, classroom, value, folder.path);
+                  new Notice(count ? 'Linked ' + count + ' lecture notes.' : 'No new unique lecture links found.');
+                });
+              }
+            }(app);
+            picker.setPlaceholder('Choose a folder with Coursera lecture links');
+            picker.open();
+          });
+        } else if (source && (!resource || book || !library.sources.has(classroom.supplements?.[resource.key]))) {
+          const indexFile = book && require('./book-index').findIndex(this.plugin, book);
+          if (book) add(indexFile ? 'Open index' : 'Save index as Markdown…', 'book-open-text',
+            indexFile ? () => this.run(() => layout.openNoteOrCanvasInLeftPane(indexFile.path)) : openIndex);
+          else add(getFolder() ? 'Open notes index' : 'Create book notes…', 'book-open-text', openIndex);
+          add(source.video ? 'Create video note…' : 'New note…', 'file-plus', addNote);
           if (field) menu.addSeparator();
         }
         if (!field) return menu.showAtMouseEvent(event);
         if (field === 'websites') {
-          add('Edit title and URL…', 'pencil', () => this.editWebsite(classroom, value));
+          if (!value.course) {
+            add('Edit title and URL…', 'pencil', () => this.editWebsite(classroom, value));
+            const rawUrl = value.startUrl || value.url;
+            if (require('./course').playlistId(rawUrl) || require('./coursera').courseraSlug(rawUrl)) {
+              add('Import as course…', 'list-video', () => this.run(async () => {
+                await require('./course').importCourse(this.plugin, classroom, rawUrl, value.title, value.browser);
+                const idx = classroom.websites.indexOf(value);
+                if (idx >= 0) classroom.websites.splice(idx, 1);
+                await store.save();
+                this.refresh(true);
+              }));
+            }
+          }
           const other = browserFor(value, store.data) === 'native' ? 'shakthi' : 'native';
           const openWith = options => this.run(() => layout.openWebsiteOrPdfInRightPane({ ...value, kind: 'web', ...options }));
           add('Open original URL', 'house', () => openWith({ original: true }));
@@ -526,11 +728,16 @@ class ExplorerManager {
         for (const op of ['move', 'copy']) {
           const label = op === 'move' ? 'Move to classroom' : 'Copy to classroom';
           add(label, op === 'move' ? 'folder-input' : 'copy', () => {
+            const newItem = { isNew: true, name: `New classroom from "${title}"…` };
             const picker = new class extends FuzzySuggestModal {
-              getItems() { return store.data.classrooms.filter(r => r.id !== classroom.id); }
+              getItems() { return [newItem, ...store.data.classrooms.filter(r => r.id !== classroom.id)]; }
               getItemText(room) { return room.name; }
-              onChooseItem(room) { apply(op, room); }
+              onChooseItem(room) {
+                if (room.isNew) explorer.promptClassroomFromMaterial(classroom, field, value, op, title);
+                else apply(op, room);
+              }
             }(app);
+            const explorer = this;
             picker.setPlaceholder(label);
             picker.open();
           });
@@ -542,7 +749,17 @@ class ExplorerManager {
       };
       return button;
     };
-    const reading = group('Reading and video', websites.length + pdfPaths.length);
+    const focused = library.books.find(book => book.key === this.focusBook);
+    if (!focused) this.focusBook = null;
+    const reading = focused ? list.createDiv({ cls: 'sh-book-focus' }) : group('Books', library.books.length);
+    const navigate = key => {
+      this.focusBook = key;
+      this.bookTab = 0;
+      this.refresh(true);
+      const control = key ? 'focus-back' : 'details-' + focused.key;
+      [...panel.querySelectorAll('[data-shakthi-control]')].find(el => el.dataset.shakthiControl === control)?.focus();
+    };
+    if (focused) action(reading, 'focus-back', 'arrow-left', 'All books', () => navigate(null));
     const websiteRow = (parent, site) => {
       const video = isVideoWebsite(site);
       let host = '';
@@ -551,44 +768,77 @@ class ExplorerManager {
         video ? 'Video · ' + formatSec(site.videoTime) : 'Website · ' + host,
         () => layout.openWebsiteOrPdfInRightPane({ ...site, kind: 'web' }), 'websites', site);
     };
-    for (const site of websites) websiteRow(reading, site);
-    const fileRow = (parent, path, field, folder = '') => {
-      const pdf = /\.pdf$/i.test(path);
-      const canvas = /\.canvas$/i.test(path);
+
+    const fileRow = (parent, path, field) => {
+      const { icon, name, type } = require('./folder-items').describeFile(path);
+      const pdf = icon === 'book-open';
+      if (!pdf && icon !== 'notebook-pen' && icon !== 'panels-top-left') {
+        return row(parent, icon, name, type, () => {
+          const file = app.vault.getAbstractFileByPath(path);
+          if (file) return app.workspace.getLeaf('tab').openFile(file);
+        }, field, path);
+      }
       const state = classroom.pdfStates[path];
-      const name = (folder ? path.slice(folder.length + 1) : path.split('/').pop())
-        .replace(/\.(md|pdf|canvas)$/i, '').replaceAll('_', ' ');
-      row(parent, pdf ? 'book-open' : canvas ? 'panels-top-left' : 'notebook-pen', name,
-        pdf ? 'PDF' + (state?.page ? ' · Page ' + state.page : '') : canvas ? 'Canvas' : 'Note',
+      row(parent, icon, name,
+        pdf && state?.page ? 'PDF · Page ' + state.page : type,
         event => pdf ? layout.openWebsiteOrPdfInRightPane({ ...state, kind: 'pdf', file: path })
-          : layout.openNoteOrCanvasInLeftPane(path, {
-            compare: process.platform === 'darwin' ? event.metaKey : event.ctrlKey,
-          }), field, path);
+          : layout.openNoteOrCanvasInLeftPane(path), field, path);
     };
-    for (const path of pdfPaths) fileRow(reading, path, 'pdfPaths');
-    const writing = group('Notes and canvases', notePaths.length + canvasPaths.length);
-    for (const path of notePaths) fileRow(writing, path, 'notePaths');
-    for (const path of canvasPaths) fileRow(writing, path, 'canvasPaths');
-    const folders = group('Folders', folderPaths.length);
-    const folderRow = (parent, path) => {
+    const courses = websites.filter(site => site.course);
+    const others = websites.filter(site => {
+      if (site.course) return false;
+      const key = safeSourceKey(site);
+      const src = key && library.sources.get(key);
+      if (!src || src.value !== site) return true;
+      return !library.books.includes(src) && !library.sources.has(classroom.supplements?.[src.key]);
+    });
+    function safeSourceKey(site) {
+      try { return sourceInfo(site).key; } catch { return null; }
+    }
+    const folderRow = (parent, path, root = path) => {
       const expanded = this.openFolders.has(path);
       const folder = row(parent, 'folder', path.split('/').pop(), 'Folder', () => {
         this.openFolders[expanded ? 'delete' : 'add'](path);
         this.refresh(true);
-      }, 'folderPaths', path);
+      }, root === path ? 'folderPaths' : null, path);
       folder.dataset.shakthiControl = 'folder-' + path;
       folder.setAttribute('aria-expanded', String(expanded));
       if (expanded) {
-        const expandedDone = isDone(classroom, path);
+        const expandedDone = isDone(classroom, root);
         const children = parent.createDiv({ cls: 'sh-children' });
-        for (const file of collectFolderFiles(app.vault, path)) {
+        const node = app.vault.getAbstractFileByPath(path);
+        for (const file of require('./folder-items').directChildren(node)) {
           if (!expandedDone && excluded(classroom, file.path)) continue;
-          fileRow(children, file.path, null, path);
+          if (Array.isArray(file.children)) {
+            if (expandedDone || library.folders.has(root) || !library.isBookFolder(file.path)) folderRow(children, file.path, root);
+            continue;
+          }
+          if (!expandedDone && library.folders.has(root) && /\.md$/i.test(file.path)) continue;
+          fileRow(children, file.path, null);
         }
         if (!children.childElementCount) children.createSpan({ text: 'No files here' });
       }
     };
-    for (const path of folderPaths) folderRow(folders, path);
+    for (const book of focused ? [focused] : library.books) {
+      if (book.pdf) fileRow(reading, book.value, 'pdfPaths');
+      else websiteRow(reading, book.value);
+    }
+    if (!library.books.length) reading.createEl('small', { text: 'Add a website or PDF to start a book.' });
+    const courseGroup = group('Courses', courses.length);
+    for (const site of courses) row(courseGroup, 'list-video', site.title,
+      (site.course.provider === 'coursera' ? 'Coursera' : 'YouTube') + ' · ' + site.course.items.length + ' lectures', () => {}, 'websites', site);
+    const localMedia = notePaths.filter(path => !/\.md$/i.test(path));
+    const topics = group('Topic notes', library.topicPaths.length);
+    action(topics, 'new-topic', 'plus', 'New topic', library.createTopic);
+    for (const path of library.topicPaths) library.topicRow(topics, path, row);
+    const otherGroup = group('Video and links', others.length + localMedia.length);
+    for (const site of others) websiteRow(otherGroup, site);
+    for (const path of localMedia) fileRow(otherGroup, path, 'notePaths');
+    const writing = group('Canvases', canvasPaths.length);
+    for (const path of canvasPaths) fileRow(writing, path, 'canvasPaths');
+    const loose = folderPaths.filter(path => !library.isBookFolder(path));
+    const folders = group('Folders', loose.length);
+    for (const path of loose) folderRow(folders, path);
     const done = group('Done', finished.length);
     done.addClass('sh-done');
     if (!finished.length) done.createDiv({ cls: 'sh-done-empty', text: 'Use the three dots on a material to mark it as done.' });
@@ -635,27 +885,20 @@ class ExplorerManager {
 
   pickMaterial(id) {
     const { app, store } = this.plugin;
-    const explorer = this;
-    new class extends FuzzySuggestModal {
-      getItems() {
-        return app.vault.getAllLoadedFiles().filter(file => {
-          const key = classifyVaultItem(file);
-          return key && (file.children || /\.(md|pdf|canvas)$/i.test(file.path)) &&
-            !store.getClassroom(id)?.[key].includes(file.path);
-        });
+    const room = store.getClassroom(id);
+    if (!room) return;
+    const { openMaterialTree } = require('./material-tree');
+    openMaterialTree(app, room, classifyVaultItem, files => this.run(async () => {
+      const current = store.getClassroom(id);
+      if (!current) throw new Error('Classroom no longer exists.');
+      for (const file of files) {
+        const paths = current[classifyVaultItem(file)];
+        if (paths && !paths.includes(file.path)) paths.push(file.path);
       }
-      getItemText(file) { return file.path; }
-      onChooseItem(file) {
-        explorer.run(async () => {
-          const paths = store.getClassroom(id)?.[classifyVaultItem(file)];
-          if (!paths || paths.includes(file.path)) return;
-          paths.push(file.path);
-          await store.save();
-          explorer.page = null;
-          explorer.refresh(true);
-        });
-      }
-    }(app).open();
+      await store.save();
+      this.page = null;
+      this.refresh(true);
+    }));
   }
 
   refreshActivity() {
@@ -683,6 +926,203 @@ class ExplorerManager {
         row.createSpan({ text: message });
       }
     }
+  }
+
+  createClassroomFromMaterial(sourceRoom, field, value, op, rawName) {
+    const { store, layout } = this.plugin;
+    return layout.enqueue(async () => {
+      if (sourceRoom === this.plugin.getActiveClassroom()) await layout.snapshot(sourceRoom);
+      if (store.getClassroom(sourceRoom.id) !== sourceRoom) throw new Error('Classroom changed. Please try again.');
+      const base = (rawName || value?.title || (typeof value === 'string' ? value.split('/').pop().replace(/\.[^.]+$/, '') : 'New classroom')).trim();
+      let name = base;
+      for (let n = 2; store.data.classrooms.some(r => !r.archived && r.name.toLowerCase() === name.toLowerCase()); n++) {
+        name = `${base} ${n}`;
+      }
+      const id = randomUUID();
+      const newRoom = normalizeClassroom({
+        id, name,
+        paperPreset: sourceRoom.paperPreset || 'none',
+        paperOverlayOnReader: sourceRoom.paperOverlayOnReader ?? true,
+        noteFont: sourceRoom.noteFont,
+        noteSize: sourceRoom.noteSize,
+        dailyGoal: { text: '', targetMinutes: sourceRoom.dailyGoal?.targetMinutes || 45, completedDate: null },
+      });
+      if (value?.course) {
+        newRoom.icon = 'graduation-cap';
+        newRoom.tone = 'course';
+        newRoom.expandedOutlines = [value.id];
+      }
+      const srcIdx = store.data.classrooms.indexOf(sourceRoom);
+      const insertIdx = srcIdx >= 0 ? srcIdx + 1 : store.data.classrooms.length;
+      store.data.classrooms.splice(insertIdx, 0, newRoom);
+      let change;
+      try {
+        change = editMaterial(sourceRoom, field, value, op, newRoom);
+        await store.save();
+      } catch (error) {
+        change?.undo?.();
+        const idx = store.data.classrooms.indexOf(newRoom);
+        if (idx >= 0) store.data.classrooms.splice(idx, 1);
+        throw error;
+      }
+      const message = (op === 'move' ? 'Moved to ' : 'Copied to ') + newRoom.name;
+      this.lastEdit = {
+        rooms: change.rooms,
+        message,
+        undo: () => {
+          change.undo();
+          const idx = store.data.classrooms.indexOf(newRoom);
+          if (idx >= 0) store.data.classrooms.splice(idx, 1);
+        },
+      };
+      this.plugin.logActivity(message + ' · ' + (value?.title || value?.url || value));
+      this.refresh(true);
+    });
+  }
+
+  promptClassroomFromMaterial(sourceRoom, field, value, op, defaultName) {
+    if (typeof Modal !== 'function') return;
+    const modal = new Modal(this.plugin.app);
+    modal.setTitle(op === 'move' ? 'Move to new classroom' : 'Copy to new classroom');
+    const form = modal.contentEl.createEl('form');
+    const input = form.createEl('input', {
+      attr: { type: 'text', value: defaultName || 'New classroom', required: '', 'aria-label': 'Classroom name' },
+    });
+    input.style.cssText = 'width:100%;margin-bottom:12px';
+    const actions = form.createDiv({ cls: 'modal-button-container' });
+    actions.createEl('button', { text: 'Cancel', attr: { type: 'button' } }).onclick = () => modal.close();
+    actions.createEl('button', { text: op === 'move' ? 'Create and move' : 'Create and copy', cls: 'mod-cta', attr: { type: 'submit' } });
+    form.onsubmit = event => {
+      event.preventDefault();
+      const name = input.value.trim();
+      if (!name) return new Notice('Enter a classroom name.');
+      this.run(async () => {
+        await this.createClassroomFromMaterial(sourceRoom, field, value, op, name);
+        modal.close();
+      });
+    };
+    modal.open();
+    input.focus();
+    input.select();
+  }
+
+  promptSplitCourse(room, sourceSite, lectureIds, defaultTitle) {
+    if (typeof Modal !== 'function') return;
+    const modal = new Modal(this.plugin.app);
+    modal.setTitle(`Move ${lectureIds.length} ${lectureIds.length === 1 ? 'lecture' : 'lectures'} to new course`);
+    const form = modal.contentEl.createEl('form');
+    const input = form.createEl('input', {
+      attr: { type: 'text', value: defaultTitle || (sourceSite.title + ' · Part 2'), required: '', 'aria-label': 'New course title' },
+    });
+    input.style.cssText = 'width:100%;margin-bottom:12px';
+    const actions = form.createDiv({ cls: 'modal-button-container' });
+    actions.createEl('button', { text: 'Cancel', attr: { type: 'button' } }).onclick = () => modal.close();
+    actions.createEl('button', { text: 'Create course and move', cls: 'mod-cta', attr: { type: 'submit' } });
+    form.onsubmit = event => {
+      event.preventDefault();
+      const title = input.value.trim();
+      if (!title) return new Notice('Enter a course title.');
+      this.run(async () => {
+        await require('./course').splitCourseLectures(this.plugin, room, sourceSite, lectureIds, title);
+        modal.close();
+      });
+    };
+    modal.open();
+    input.focus();
+    input.select();
+  }
+
+  promptSplitCoursePicker(room, sourceSite) {
+    if (typeof Modal !== 'function') return;
+    const { app } = this.plugin;
+    const modal = new Modal(app);
+    modal.setTitle('Split lectures into another course');
+    const root = modal.contentEl;
+    root.classList.add('sh-picker');
+    const selected = new Set();
+    let lastIndex = null;
+    function element(parent, tag, text = '') {
+      const el = parent.ownerDocument.createElement(tag);
+      el.textContent = text;
+      parent.append(el);
+      return el;
+    }
+    const otherCourses = (room.websites || []).filter(s => s.course && s !== sourceSite);
+    const destRow = element(root, 'div');
+    const destSelect = element(destRow, 'select');
+    destSelect.style.cssText = 'flex:1;min-width:0';
+    const newOpt = element(destSelect, 'option', 'New course…');
+    newOpt.value = '__new__';
+    for (const c of otherCourses) {
+      const opt = element(destSelect, 'option', 'Move to: ' + (c.title || c.url));
+      opt.value = c.id;
+    }
+    const titleInput = element(root, 'input');
+    titleInput.type = 'text';
+    titleInput.placeholder = 'New course title';
+    titleInput.value = sourceSite.title + ' · Part 2';
+    titleInput.setAttribute('aria-label', 'New course title');
+    destSelect.onchange = () => {
+      titleInput.hidden = destSelect.value !== '__new__';
+    };
+    const search = element(root, 'input');
+    search.type = 'search';
+    search.placeholder = 'Filter lectures… (Shift-click to select a range)';
+    search.setAttribute('aria-label', 'Filter lectures');
+    const listEl = element(root, 'section');
+    const footer = element(root, 'footer');
+    const count = element(footer, 'span');
+    count.setAttribute('aria-live', 'polite');
+    element(footer, 'button', 'Cancel').onclick = () => modal.close();
+    const moveBtn = element(footer, 'button', 'Move');
+    moveBtn.className = 'mod-cta';
+    const items = sourceSite.course.items || [];
+    function update() {
+      count.textContent = selected.size + ' of ' + items.length + ' selected';
+      moveBtn.disabled = !selected.size || selected.size === items.length;
+      moveBtn.textContent = selected.size ? 'Move ' + selected.size : 'Move';
+    }
+    function render() {
+      listEl.replaceChildren();
+      const query = search.value.trim().toLowerCase();
+      const visible = items.filter(item => !query || item.title.toLowerCase().includes(query));
+      visible.forEach((item, idx) => {
+        const label = element(listEl, 'label');
+        const box = element(label, 'input');
+        box.type = 'checkbox';
+        box.checked = selected.has(item.id);
+        box.onclick = event => {
+          if (event.shiftKey && lastIndex !== null) {
+            const [start, end] = [Math.min(lastIndex, idx), Math.max(lastIndex, idx)];
+            for (let i = start; i <= end; i++) {
+              if (box.checked) selected.add(visible[i].id);
+              else selected.delete(visible[i].id);
+            }
+            render();
+          } else {
+            if (box.checked) selected.add(item.id);
+            else selected.delete(item.id);
+          }
+          lastIndex = idx;
+          update();
+        };
+        element(label, 'span', item.title);
+      });
+      update();
+    }
+    search.oninput = () => { lastIndex = null; render(); };
+    moveBtn.onclick = () => {
+      const target = destSelect.value === '__new__'
+        ? (titleInput.value.trim() || (sourceSite.title + ' · Part 2'))
+        : otherCourses.find(c => c.id === destSelect.value);
+      if (!target) return;
+      modal.close();
+      this.run(() => require('./course').splitCourseLectures(this.plugin, room, sourceSite, [...selected], target));
+    };
+    render();
+    modal.open();
+    titleInput.focus();
+    titleInput.select();
   }
 
   promptNewClassroom() {
@@ -715,13 +1155,14 @@ class ExplorerManager {
     modal.open();
   }
 
-  promptRenameClassroom(room) {
+  promptRenameMaterialName(room, courseSite = null) {
     if (typeof Modal !== 'function') return;
     const { app, store } = this.plugin;
     const modal = new Modal(app);
-    modal.setTitle('Rename classroom');
+    const original = courseSite ? courseSite.title : room.name;
+    modal.setTitle(courseSite ? 'Rename course' : 'Rename classroom');
     const form = modal.contentEl.createEl('form');
-    const input = form.createEl('input', { attr: { type: 'text', value: room.name, 'aria-label': 'Classroom name' } });
+    const input = form.createEl('input', { attr: { type: 'text', value: original, required: '', 'aria-label': courseSite ? 'Course name' : 'Classroom name' } });
     input.style.cssText = 'width:100%;margin-bottom:12px';
     const actions = form.createDiv({ cls: 'modal-button-container' });
     actions.createEl('button', { text: 'Cancel', attr: { type: 'button' } }).onclick = () => modal.close();
@@ -729,8 +1170,14 @@ class ExplorerManager {
     form.onsubmit = event => {
       event.preventDefault();
       const name = input.value.trim();
-      if (!name) return new Notice('Enter a classroom name.');
+      if (!name) return new Notice(courseSite ? 'Enter a course name.' : 'Enter a classroom name.');
       this.run(async () => {
+        if (courseSite) {
+          await require('./course').editCourse(this.plugin, room, courseSite, { title: name, original });
+          modal.close();
+          this.refresh(true);
+          return;
+        }
         room.name = name;
         await store.save();
         this.plugin.logActivity?.(`Renamed classroom to "${name}"`);
@@ -748,7 +1195,7 @@ class ExplorerManager {
     event.stopPropagation();
     const { store } = this.plugin;
     const menu = new Menu();
-    menu.addItem(item => item.setTitle('Rename classroom').setIcon('pencil').onClick(() => this.promptRenameClassroom(room)));
+    menu.addItem(item => item.setTitle('Rename classroom').setIcon('pencil').onClick(() => this.promptRenameMaterialName(room)));
     menu.addItem(item => item.setTitle('Change icon and color…').setIcon('palette').onClick(() => this.promptClassroomAppearance(room)));
     if (!room.archived) {
       const idx = activeRooms.indexOf(room);
@@ -785,8 +1232,13 @@ class ExplorerManager {
     menu.showAtMouseEvent(event);
   }
 
-  async pasteClassroomCover(room) {
-    const cover = readClipboardCover();
+  pasteCoverEvent(event, room) {
+    const file = Array.from(event.clipboardData?.files || []).find(file => file.type.startsWith('image/'));
+    this.run(() => this.pasteClassroomCover(room, file));
+  }
+
+  async pasteClassroomCover(room, file) {
+    const cover = await readClipboardCover(file);
     if (!cover) {
       new Notice('Copy an image to your clipboard first.');
       return;
@@ -800,26 +1252,58 @@ class ExplorerManager {
     if (typeof Modal !== 'function' || typeof Setting !== 'function') return;
     const { app, store } = this.plugin;
     const current = classroomStyle(room);
+    const initialIcon = room.icon;
+    const initialTone = room.tone;
     let icon = current.icon;
     let tone = current.tone;
+    let saved = false;
     const modal = new Modal(app);
     modal.setTitle('Classroom icon and color');
+    modal.modalEl?.addClass?.('sh-appearance-modal');
+    const preview = () => {
+      room.icon = icon;
+      room.tone = tone;
+      for (const swatch of modal.contentEl.querySelectorAll('.sh-tone-swatch')) {
+        swatch.setAttribute('aria-pressed', String(swatch.dataset.tone === tone));
+      }
+      this.refresh(true);
+    };
     new Setting(modal.contentEl).setName('Icon').addDropdown(drop => {
       for (const [key, label] of ICON_CHOICES) drop.addOption(key, label);
       if (!ICON_CHOICES.some(([key]) => key === icon)) drop.addOption(icon, icon);
-      drop.setValue(icon).onChange(val => { icon = val; });
+      drop.setValue(icon).onChange(val => { icon = val; preview(); });
     });
-    new Setting(modal.contentEl).setName('Color tone').addDropdown(drop => {
-      for (const key of TONES) drop.addOption(key, TONE_LABELS[key] || key);
-      drop.setValue(tone).onChange(val => { tone = val; });
-    });
-    new Setting(modal.contentEl).addButton(btn => btn.setButtonText('Save').setCta().onClick(() => this.run(async () => {
+    const toneSetting = new Setting(modal.contentEl).setName('Color tone');
+    const swatches = toneSetting.controlEl.createDiv({ cls: 'sh-tone-swatches', attr: { role: 'group', 'aria-label': 'Color tone' } });
+    for (const key of TONES) {
+      const label = TONE_LABELS[key] || key;
+      const btn = swatches.createEl('button', {
+        cls: 'sh-tone-swatch',
+        attr: { type: 'button', 'data-tone': key, 'aria-pressed': String(key === tone), title: label },
+      });
+      btn.createSpan({ cls: 'sh-tone-dot', attr: { 'aria-hidden': 'true' } });
+      btn.createSpan({ cls: 'sh-tone-label', text: label });
+      btn.onclick = () => { tone = key; preview(); };
+    }
+    const actions = new Setting(modal.contentEl);
+    actions.addButton(btn => btn.setButtonText('Cancel').onClick(() => modal.close()));
+    actions.addButton(btn => btn.setButtonText('Save').setCta().onClick(() => this.run(async () => {
+      saved = true;
       room.icon = icon;
       room.tone = tone;
       await store.save();
       modal.close();
       this.refresh(true);
     })));
+    const prevClose = modal.onClose?.bind(modal);
+    modal.onClose = () => {
+      prevClose?.();
+      if (!saved) {
+        room.icon = initialIcon;
+        room.tone = initialTone;
+        this.refresh(true);
+      }
+    };
     modal.open();
   }
 
@@ -872,7 +1356,7 @@ class ExplorerManager {
     const source = sourceInfo(value);
     const existing = bookNotes.folder(source);
     const modal = new Modal(app);
-    modal.setTitle(chapter ? (source.video ? 'Create video note' : 'Create chapter note') : 'Create book notes');
+    modal.setTitle(chapter ? (source.video ? 'Create video note' : 'New note') : 'Create book notes');
     const form = modal.contentEl.createEl('form');
     const field = (label, text) => {
       const row = form.createEl('label');
@@ -902,7 +1386,7 @@ class ExplorerManager {
       };
       folder.oninput();
     }
-    const title = chapter && field(source.video ? 'Video title' : 'Chapter title', initialTitle);
+    const title = chapter && field(source.video ? 'Video title' : 'Note title', initialTitle);
     const status = form.createDiv({ attr: { role: 'status' } });
     const actions = form.createDiv({ cls: 'modal-button-container' });
     actions.createEl('button', { text: 'Cancel', attr: { type: 'button' } }).onclick = () => modal.close();
@@ -924,36 +1408,52 @@ class ExplorerManager {
     (title || folder).focus();
   }
 
-  editWebsite(room, site, onSaved) {
+  editWebsite(room, site, onSaved, courseOnly = false) {
     const { app, store } = this.plugin;
     const { studyUrl, isSameBookOrCourse } = require('./webview');
     const modal = new Modal(app);
-    modal.setTitle(site ? 'Edit title and URL' : 'Add website or video');
-    const form = modal.contentEl.createEl('form');
-    form.createDiv({ text: 'Title' });
-    const input = form.createEl('input', { type: 'text', attr: { 'aria-label': 'Title' } });
+    modal.setTitle(courseOnly ? 'Add course' : site ? 'Edit title and URL' : 'Add website or video');
+    const form = modal.contentEl.createEl('form', { cls: 'sh-website-form' });
+    const titleField = form.createDiv({ cls: 'sh-website-field' });
+    titleField.createEl('label', { text: 'Title', attr: { for: 'sh-website-title' } });
+    const input = titleField.createEl('input', { type: 'text', attr: { id: 'sh-website-title', 'aria-label': 'Title' } });
     input.style.width = '100%';
     const original = site?.title;
     input.value = original || '';
-    form.createDiv({ text: 'URL' });
-    const address = form.createEl('input', { type: 'text', attr: { 'aria-label': 'URL', required: '' } });
+    const urlField = form.createDiv({ cls: 'sh-website-field' });
+    urlField.createEl('label', { text: 'URL', attr: { for: 'sh-website-url' } });
+    const address = urlField.createEl('input', { type: 'text', attr: { id: 'sh-website-url', 'aria-label': 'URL', required: '' } });
     address.style.width = '100%';
     const initial = site?.url || '';
     address.value = initial;
-    form.createDiv({ text: 'Open with' });
-    const browser = form.createEl('select', { attr: { 'aria-label': 'Open with' } });
+    const settings = form.createDiv({ cls: 'sh-website-settings' });
+    const course = settings.createEl('label', { cls: 'sh-website-course' });
+    const asCourse = course.createEl('input', { type: 'checkbox' });
+    course.createSpan({ text: 'Import as a course' });
+    const openWith = settings.createDiv({ cls: 'sh-website-open-with' });
+    openWith.createEl('label', { text: 'Open with' });
+    const browser = openWith.createEl('select', { attr: { 'aria-label': 'Open with' } });
     const auto = browser.createEl('option', { text: 'Default', attr: { value: 'default' } });
     for (const [value, text] of Object.entries(labels)) browser.createEl('option', { attr: { value }, text });
-    browser.value = site?.browser || 'default';
+    browser.value = site?.browser || (courseOnly ? 'shakthi' : 'default');
+    if (site?.course) address.readOnly = true;
+    asCourse.disabled = courseOnly;
+    browser.onchange = () => { browser.dataset.chosen = 'true'; };
+    asCourse.onchange = () => {
+      if (!browser.dataset.chosen) browser.value = asCourse.checked ? 'shakthi' : 'default';
+    };
     const updateDefault = () => {
       const url = address.value.trim().replace(/^(?!https?:\/\/)/i, 'https://');
+      course.hidden = !!site || (!courseOnly && !require('./course').playlistId(url) && !require('./coursera').courseraSlug(url));
+      asCourse.checked = !course.hidden;
+      if (!site && !courseOnly && !browser.dataset.chosen) browser.value = asCourse.checked ? 'shakthi' : 'default';
       auto.textContent = `Default (${labels[browserFor({ url }, store.data)]})`;
     };
     updateDefault();
     const status = form.createDiv({ attr: { role: 'status' } });
     const actions = form.createDiv({ cls: 'modal-button-container' });
     actions.createEl('button', { text: 'Cancel', attr: { type: 'button' } }).onclick = () => modal.close();
-    const save = actions.createEl('button', { text: site ? 'Save' : 'Add to classroom', attr: { type: 'submit' }, cls: 'mod-cta' });
+    const save = actions.createEl('button', { text: site ? 'Save' : courseOnly ? 'Add course' : 'Add to classroom', attr: { type: 'submit' }, cls: 'mod-cta' });
     form.onsubmit = async event => {
       event.preventDefault();
       if (save.disabled) return;
@@ -970,6 +1470,15 @@ class ExplorerManager {
         if (store.getClassroom(room.id) !== room || (site && (!room.websites.includes(site) || site.title !== original ||
             (changed && site.url !== initial)))) {
           throw new Error('This item changed. Reopen the editor.');
+        }
+        if (!site && asCourse.checked) {
+          status.textContent = 'Reading course outline…';
+          await require('./course').importCourse(this.plugin, room, page.href, input.value.trim(), browser.value);
+          this.page = null;
+          this.refresh(true);
+          modal.close();
+          onSaved?.();
+          return;
         }
         if (changed && room.websites.some(other => other !== site && isSameBookOrCourse(other.startUrl || other.url, page.href))) {
           throw new Error('Already in this classroom.');

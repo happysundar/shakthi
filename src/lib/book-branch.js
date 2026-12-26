@@ -32,15 +32,19 @@ function renderBookBranch(row, options) {
     panel.replaceChildren();
     if (!open) return;
     const folder = getFolder();
+    options.resources?.(panel);
     const actions = doc.createElement('div');
     actions.className = 'sh-book-actions';
     panel.append(actions);
     button(actions, 'book-open-text', folder ? 'Open index' : 'Create index', openIndex);
-    button(actions, 'plus', video ? 'Video note' : 'Chapter note', addNote);
+    button(actions, 'plus', video ? 'Video note' : 'New note', addNote);
     for (const file of chapters(folder)) {
       const name = file.path.slice(folder.length + 1, -3);
-      button(panel, 'file-text', name, event => openNote(file.path, event)).className = 'sh-chapter';
+      const chapter = button(panel, 'file-text', name, event => openNote(file.path, event));
+      chapter.className = 'sh-chapter';
+      options.decorate?.(chapter, panel, file);
     }
+    options.attachments?.(panel);
   }
   toggle.onclick = () => {
     if (expanded.has(key)) expanded.delete(key);

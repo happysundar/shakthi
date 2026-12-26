@@ -25,6 +25,11 @@ function fixture() {
       if (parent === rootSplit) {
         const group = {
           children: [], currentTab: 0,
+          removeChild(leaf) {
+            this.children.splice(this.children.indexOf(leaf), 1);
+            if (!this.children.length) rootSplit.children.splice(rootSplit.children.indexOf(this), 1);
+          },
+          insertChild(index, leaf) { leaf.parent = this; this.children.splice(index, 0, leaf); },
           selectTab(leaf) { this.currentTab = this.children.indexOf(leaf); },
           setDimension(size) { this.size = size; },
         };
@@ -40,8 +45,7 @@ function fixture() {
           this.view = { file, editor: this.type === 'markdown' ? {} : undefined };
         },
         detach() {
-          parent.children.splice(parent.children.indexOf(this), 1);
-          if (!parent.children.length) rootSplit.children.splice(rootSplit.children.indexOf(parent), 1);
+          this.parent.removeChild(this);
         },
       };
       parent.children.splice(index, 0, leaf);
@@ -245,40 +249,57 @@ test('Done filters open tabs, saved tabs and the newest note fallback', async ()
   assert.deepEqual(layout.rootLeaves().map(l => l.state.file), ['Study/Earlier.md']);
 });
 
-test('manual layout survives autosaves and restores split proportions and selected tabs', async () => {
-  const { layout, workspace, classrooms, plugin } = fixture();
+test('full and split preserve the selected tabs and resized width across restore', async () => {
+  const { layout, workspace, classrooms } = fixture();
   await layout.activateClassroom('learn');
+  await layout.openNoteOrCanvasInLeftPane('Notes/Ideas.md');
   const room = classrooms[0];
   const [left, right] = workspace.rootSplit.children;
   for (const [group, width] of [[left, 400], [right, 600]]) {
-    group.containerEl = { getBoundingClientRect: () => ({ width }), classList: { remove() {} } };
+    group.containerEl = { getBoundingClientRect: () => ({ width }), classList: { remove() {}, add() {} } };
   }
   workspace.setActiveLeaf(right.children[1]);
-  await layout.saveLayout('learn');
-  assert.equal(room.manualLayout.leftWidth, 40);
-  assert.equal(room.manualLayout.activeRightIndex, 1);
-  await layout.openNoteOrCanvasInLeftPane('Notes/Ideas.md');
+  await layout.toggleLayout();
+  assert.equal(room.savedLayout.leftWidth, 40);
+  assert.equal(room.savedLayout.activeRightIndex, 1);
+  assert.equal(room.savedLayout.activeLeftFile, 'Notes/Ideas.md');
+  assert.equal(workspace.rootSplit.children.length, 1);
+  await layout.openNoteOrCanvasInLeftPane('Study/Earlier.md');
   await layout.snapshot(room);
-  assert.equal(room.savedLayout.leftFiles.length, 2);
-  assert.equal(room.manualLayout.leftFiles.length, 1);
-  plugin.store.save = async () => { throw new Error('Write failed'); };
-  await assert.rejects(layout.saveLayout('learn'), /Write failed/);
-  assert.equal(room.manualLayout.leftFiles.length, 1);
-  plugin.store.save = async () => {};
-  await layout.restoreLayout('learn');
+  await layout.activateClassroom('learn', { restore: true });
+  assert.equal(workspace.rootSplit.children.length, 1);
+  assert.equal(workspace.activeLeaf.state.file, 'Study/Earlier.md');
+  await layout.toggleLayout();
   assert.deepEqual(workspace.rootSplit.children.map(group => group.size), [40, 60]);
-  assert.equal(workspace.activeLeaf.state.file, 'Book.pdf');
-  assert.deepEqual(room.savedLayout.leftFiles, ['Study/Latest.md']);
+  assert.equal(room.savedLayout.activeRightIndex, 1);
+  assert.equal(workspace.activeLeaf.state.file, 'Study/Earlier.md');
+  assert.equal(room.savedLayout.leftFiles.length, 3);
 });
 
-test('manual save rejects an empty workspace or the wrong classroom', async () => {
-  const { plugin, layout } = fixture();
-  plugin.store.data.activeClassroomId = 'draw';
-  await assert.rejects(layout.saveLayout('learn'), /Reopen/);
-  await assert.rejects(layout.saveLayout('draw'), /Open a note/);
+test('full mode keeps the focused note visible even when Obsidian skips refocusing the same leaf', async () => {
+  const { layout, workspace } = fixture();
+  await layout.activateClassroom('learn');
+  await layout.openNoteOrCanvasInLeftPane('Notes/Ideas.md');
+  const note = workspace.activeLeaf;
+  const activate = workspace.setActiveLeaf.bind(workspace);
+  workspace.setActiveLeaf = leaf => { if (leaf !== workspace.activeLeaf) activate(leaf); };
+  await layout.toggleLayout();
+  assert.equal(note.parent.children[note.parent.currentTab], note);
 });
 
-test('repair a bare note pane, reuse tabs and only split notes for comparison', async () => {
+test('unmanaged native web tabs survive restoration in the reader group', async () => {
+  const { layout, workspace } = fixture();
+  await layout.activateClassroom('learn');
+  const native = workspace.createLeafInParent(workspace.rootSplit, 2);
+  native.type = 'webviewer';
+  native.state = { url: 'https://unrelated.example/' };
+  await layout.activateClassroom('learn', { restore: true });
+  assert.equal(workspace.rootSplit.children.length, 2);
+  assert.equal(native.parent, layout.group('right'));
+  assert.equal(layout.activeClassroom().savedLayout.rightItems.length, 2);
+});
+
+test('repair a bare note pane, reuse tabs and keep extra notes in the same group', async () => {
   const { layout, workspace, files } = fixture();
   const root = workspace.rootSplit;
   const reader = workspace.createLeafInParent(root, 0);
@@ -308,12 +329,134 @@ test('repair a bare note pane, reuse tabs and only split notes for comparison', 
   assert.equal(notes.children.length, 2);
   assert.equal(root.children.length, 2);
   const comparison = await layout.openNoteOrCanvasInLeftPane('Notes/Ideas.md', { compare: true });
-  assert.equal(root.children[1], comparison.parent);
-  assert.equal(root.children[2], browser);
+  assert.equal(notes, comparison.parent);
+  assert.equal(root.children[1], browser);
   assert.equal((await layout.openNoteOrCanvasInLeftPane('Study/Latest.md')).parent, notes);
   await layout.exitClassroom();
   await layout.activateClassroom('learn');
   assert.equal(root.children.length, 2);
   assert.equal(root.children[0].children.length, 3);
   assert.equal(root.children[1].children[0].type, VIEW);
+});
+
+test('manual layout survives autosave, reset, classroom switching and legacy restore', async () => {
+  const { layout, workspace, classrooms } = fixture();
+  const [room, other] = classrooms;
+  await layout.activateClassroom(room.id);
+  await layout.openNoteOrCanvasInLeftPane('Notes/Ideas.md');
+  const [left, right] = workspace.rootSplit.children;
+  for (const [group, width] of [[left, 350], [right, 650]]) {
+    group.containerEl = { getBoundingClientRect: () => ({ width }), classList: { remove() {}, add() {} } };
+  }
+  workspace.setActiveLeaf(right.children[1]);
+  await layout.saveLayout(room.id);
+  const original = structuredClone(room.manualLayout);
+  assert.equal(original.leftWidth, 35);
+  await layout.toggleLayout();
+  await layout.openNoteOrCanvasInLeftPane('Study/Earlier.md');
+  await layout.snapshot(room);
+  await layout.activateClassroom(other.id);
+  await assert.rejects(layout.restoreLayout(other.id), /No saved layout/);
+  await layout.activateClassroom(room.id);
+  assert.equal(workspace.rootSplit.children.length, 1);
+  await layout.activateClassroom(room.id, { reset: true });
+  assert.deepEqual(workspace.rootSplit.children.map(g => g.size), [50, 50]);
+  assert.deepEqual(room.manualLayout, original);
+  delete room.manualLayout.mode;
+  await layout.toggleLayout();
+  await layout.restoreLayout(room.id);
+  assert.deepEqual(workspace.rootSplit.children.map(g => g.size), [35, 65]);
+  assert.equal(workspace.activeLeaf.state.file, 'Book.pdf');
+  assert.equal(room.savedLayout.activeLeftFile, 'Notes/Ideas.md');
+  assert.deepEqual(room.savedLayout.leftFiles, original.leftFiles);
+  assert.equal(room.manualLayout.mode, undefined);
+});
+
+test('full pane manual restore preserves interleaved tab order and selection', async () => {
+  const { layout, workspace } = fixture();
+  await layout.activateClassroom('learn');
+  await layout.toggleLayout();
+  await layout.openNoteOrCanvasInLeftPane('Notes/Ideas.md');
+  const order = () => layout.rootLeaves().map(l => l.state.file || l.type);
+  const original = order();
+  await layout.saveLayout('learn');
+  await layout.toggleLayout();
+  await layout.restoreLayout('learn');
+  assert.equal(workspace.rootSplit.children.length, 1);
+  assert.deepEqual(order(), original);
+  assert.equal(workspace.activeLeaf.state.file, 'Notes/Ideas.md');
+});
+
+test('note citations reuse the right book tab at the exact passage and preserve the left note', async () => {
+  const { layout, workspace, classrooms } = fixture();
+  const room = classrooms[0];
+  const url = 'https://livebook.manning.com/book/agents';
+  room.websites[0] = { id: 'agents', url, resumeUrl: url + '/chapter-8' };
+  await layout.activateClassroom(room.id);
+  const [left, right] = workspace.rootSplit.children;
+  const note = left.children[left.currentTab];
+  const book = right.children.find(l => l.type === VIEW);
+  const passage = url + '/chapter-5#10:~:text=Understanding%20reasoning';
+  const reader = await layout.openResourceLink(room, layout.webLinkItem(passage, 'Section'));
+  assert.equal(reader, book);
+  assert.equal(reader.state.url, passage);
+  assert.equal(reader.state.resumeUrl, undefined);
+  assert.equal(reader.state.original, true);
+  assert.equal(left.children[left.currentTab], note);
+  assert.equal(note.state.file, 'Study/Latest.md');
+});
+
+test('a resource link in full mode restores the split and keeps the note selected on the left', async () => {
+  const { layout, workspace, classrooms } = fixture();
+  await layout.activateClassroom('learn');
+  const note = await layout.openNoteOrCanvasInLeftPane('Notes/Ideas.md');
+  await layout.toggleLayout();
+  const reader = await layout.openResourceLink(classrooms[0], layout.webLinkItem('https://example.org/article', 'Article'));
+  const [left, right] = workspace.rootSplit.children;
+  assert.equal(left.children[left.currentTab], note);
+  assert.equal(reader.parent, right);
+  assert.equal(reader.state.url, 'https://example.org/article');
+});
+
+test('resource links preserve timestamp seeking and skip note, email and sign-in links', () => {
+  const { layout } = fixture();
+  const item = layout.webLinkItem('https://example.com/video#shakthi-t=42', 'Video');
+  assert.equal(item.seekTo, 42);
+  assert.equal(item.url, 'https://example.com/video');
+  for (const href of ['Chapter.md', '#heading', 'mailto:study@example.org', 'https://example.org/?token=abc']) {
+    assert.equal(layout.webLinkItem(href), null);
+  }
+});
+
+test('chapter citations reuse unmanaged readers across browser preferences and respect the live book', async () => {
+  const { layout, workspace, classrooms } = fixture();
+  const room = classrooms[0];
+  await layout.activateClassroom(room.id);
+  const right = workspace.rootSplit.children[1];
+  const tab = right.children[0];
+  const root = 'https://livebook.manning.com/book/agents/';
+  tab.type = 'webviewer';
+  tab.state = { url: root + 'chapter-1' };
+  const follow = href => layout.openResourceLink(room, layout.webLinkItem(href, 'Link'));
+  const count = right.children.length;
+  assert.equal(await follow(root + 'chapter-5#13:~:text=Planning'), tab);
+  assert.equal(tab.state.browser, 'native');
+  assert.equal(tab.state.url, root + 'chapter-5#13:~:text=Planning');
+  assert.equal(right.children.length, count);
+  tab.view = { currentUrl: () => 'https://livebook.manning.com/book/another/chapter-2' };
+  assert.notEqual(await follow(root + 'chapter-6'), tab);
+  assert.equal(right.children.length, count + 1);
+});
+
+test('O’Reilly links reuse the matching book by identifier without merging other books', async () => {
+  const { layout, workspace, classrooms } = fixture();
+  await layout.activateClassroom('learn');
+  const tab = workspace.rootSplit.children[1].children[0];
+  const root = 'https://learning.oreilly.com/library/view/';
+  tab.state = { url: root + 'first/123/ch01.html' };
+  const follow = path => layout.openResourceLink(classrooms[0], layout.webLinkItem(root + path, 'Link'));
+  assert.equal(await follow('updated-title/123/ch02.html#fig2'), tab);
+  assert.equal(tab.state.url, root + 'updated-title/123/ch02.html#fig2');
+  assert.equal(tab.state.browser, 'shakthi');
+  assert.notEqual(await follow('first/456/ch01.html'), tab);
 });

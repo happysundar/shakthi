@@ -1,4 +1,4 @@
-const { randomUUID, createHash } = require('node:crypto');
+const { createHash } = require('node:crypto');
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const positiveNumber = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
@@ -147,6 +147,10 @@ function readPage() {
       anchorOffset: anchor ? anchor.getBoundingClientRect().top - top : null,
       scrollRange: range,
     },
+    videoDuration: video?.duration,
+    playedRanges: video?.played && !video.closest?.('.ad-showing, .ad-interrupting')
+      ? Array.from({ length: video.played.length }, (_, i) => [video.played.start(i), video.played.end(i)])
+      : [],
     videoTime: video?.currentTime || 0,
     videoPlaying: !!video && !video.paused && !video.ended && video.readyState >= 2,
     videoPresent: !!video,
@@ -209,6 +213,8 @@ function restorePage(scroll, videoTime, expectedUrl, useFurthest) {
         videos.find(element => element.getBoundingClientRect().width > 0) || videos[0];
       if (video?.readyState >= 1) {
         video.currentTime = Math.min(videoTime, Number.isFinite(video.duration) ? video.duration : videoTime);
+        video.autoplay = false;
+        if (!video.paused) video.pause?.();
         videoRestored = true;
       }
     }
@@ -314,7 +320,8 @@ class PositionMemory {
     }
     const nextUrl = isYouTube(live) && (captured.videoPresent !== false || next.videoTime > 0)
       ? rewriteYouTubeTimestampUrl(currentUrl, next.videoTime) : currentUrl;
-    const changed = oldKey !== currentKey || (websiteEntry.resumeUrl || websiteEntry.url) !== nextUrl
+    const coverageChanged = require('./lecture-progress').recordPlayed(websiteEntry, currentUrl, captured);
+    const changed = coverageChanged || oldKey !== currentKey || (websiteEntry.resumeUrl || websiteEntry.url) !== nextUrl
       || websiteEntry.videoTime !== next.videoTime
       || !(next.scrollState === websiteEntry.scrollState || samePosition(next.scrollState, websiteEntry.scrollState))
       || !(next.maxScrollState === websiteEntry.maxScrollState || samePosition(next.maxScrollState, websiteEntry.maxScrollState));
@@ -400,24 +407,7 @@ class PositionMemory {
   }
 
   async writeVideoImage(note, bytes) {
-    const { vault } = this.plugin.app;
-    const filename = 'shakthi-video-' + randomUUID() + '.png';
-    let path;
-    if (vault.getAvailablePathForAttachment) {
-      path = await vault.getAvailablePathForAttachment(filename, note.path);
-    } else {
-      path = 'images/' + filename;
-    }
-    const segments = path.split('/').slice(0, -1);
-    let folder = '';
-    for (const segment of segments) {
-      folder = folder ? folder + '/' + segment : segment;
-      if (await vault.adapter.exists(folder)) continue;
-      try { await vault.createFolder(folder); }
-      catch (error) { if (!(await vault.adapter.exists(folder))) throw error; }
-    }
-    await vault.createBinary(path, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-    return path;
+    return require('./study-images').saveStudyImage(this.plugin.app.vault, note, bytes);
   }
 
   leftEditor() {

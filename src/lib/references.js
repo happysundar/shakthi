@@ -1,6 +1,62 @@
 const { Notice, FuzzySuggestModal } = require('obsidian');
 const { embedVideo } = require('./video-import');
+const { youtubeId, formatProgressText } = require('./youtube-download');
 const { captureFigureBytes } = require('./image-copy');
+
+function createDownloadToast(noteName) {
+  if (typeof document === 'undefined') {
+    const fn = text => new Notice(text);
+    fn.close = () => {};
+    return fn;
+  }
+  const controller = new AbortController();
+  const frag = document.createDocumentFragment();
+  const box = document.createElement('div');
+  box.className = 'sh-dl-toast';
+
+  const head = document.createElement('div');
+  head.className = 'sh-dl-head';
+  const title = document.createElement('strong');
+  title.textContent = 'YouTube download · ' + noteName;
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'sh-dl-cancel';
+  cancelBtn.textContent = 'Cancel';
+  head.append(title, cancelBtn);
+
+  const status = document.createElement('div');
+  status.className = 'sh-dl-status';
+  status.textContent = 'Connecting to YouTube…';
+
+  const bar = document.createElement('progress');
+  bar.className = 'sh-dl-bar';
+  bar.max = 100;
+
+  box.append(head, status, bar);
+  frag.append(box);
+
+  const notice = new Notice(frag, 0);
+  cancelBtn.addEventListener('click', () => {
+    if (controller.signal.aborted) return;
+    cancelBtn.disabled = true;
+    status.textContent = 'Cancelling…';
+    bar.removeAttribute('value');
+    controller.abort();
+  });
+
+  return {
+    signal: controller.signal,
+    update(state) {
+      if (controller.signal.aborted) return;
+      status.textContent = formatProgressText(state);
+      if (Number.isFinite(state?.percent)) bar.value = state.percent;
+      else bar.removeAttribute('value');
+    },
+    close() {
+      notice.hide();
+    },
+  };
+}
 
 function fileReference(app, memory, source, target) {
   const file = source.file;
@@ -131,8 +187,21 @@ function installReferences(plugin) {
     return `\n![[${path}|450]]${caption}\n`;
   }, 'Insert image into which open note?', 'Inserted image in '));
 
-  plugin.embedVideo = (guest, selection) => plugin.run(() => withNote({}, (target, check) =>
-    embedVideo(app, target.file, guest && { guest, selection }, check, text => new Notice(text)), 'Embed video in which open note?'));
+  plugin.embedVideo = (guest, selection) => plugin.run(() => withNote({}, async (target, check) => {
+    const isYt = Boolean(guest && youtubeId(guest.getURL?.()));
+    const progress = isYt ? createDownloadToast(target.file.basename) : null;
+    try {
+      return await embedVideo(
+        app,
+        target.file,
+        guest && { guest, selection },
+        check,
+        progress || (text => new Notice(text)),
+      );
+    } finally {
+      progress?.close?.();
+    }
+  }, 'Embed video in which open note?'));
   plugin.addCommand({
     id: 'embed-downloaded-video', name: 'Embed downloaded video in study note',
     callback: () => plugin.embedVideo(),

@@ -79,6 +79,16 @@ function verifyActivity(render) {
     if (!toggle?.clientHeight || toggle.getAttribute('aria-pressed') !== String(open)) throw Error('toolbar state');
     if (panel.querySelector('.sh-activity-pane')) throw Error('duplicate bottom row');
     if (!!panel.querySelector('.sh-calendar') !== open || !!panel.querySelector('.sh-list') === open) throw Error('wrong pane');
+    const [gear, close] = panel.querySelectorAll('.sh-app-controls button');
+    if (gear.dataset.icon !== 'settings' || close.dataset.icon !== 'x') throw Error('app icons');
+    if (gear.title !== 'Preferences' || !close.title.includes('close Shakthi')) throw Error('app labels');
+    for (const width of [240, 320, 480]) {
+      panel.style.width = width + 'px';
+      const left = gear.getBoundingClientRect();
+      const right = close.getBoundingClientRect();
+      if (left.top !== right.top || right.left - left.right !== 2 ||
+          right.right !== gear.closest('.sh-shortcuts').getBoundingClientRect().right) throw Error('app alignment');
+    }
     toggle.focus();
     toggle.click();
     if (document.activeElement.dataset.shakthiControl !== 'activity') throw Error('toolbar lost focus');
@@ -102,7 +112,7 @@ test('rendered book controls fit the sidebar and Activity opens only from the to
     <button class="sh-row"><span class="shakthi-btn-icon"></span><span>Hands-On Context Engineering<small>learning.oreilly.com</small></span></button>
     <button class="sh-more">...</button></div></div></div>
     <script>${renderBookBranch};
-    function prependIcon() {} function setIcon() {} function renderCalendar(el) { el.textContent = 'December'; }
+    function prependIcon(el, icon) { el.dataset.icon = icon; } function setIcon() {} function renderCalendar(el) { el.textContent = 'December'; }
     function classroomStyle() { return { icon: 'book-open', tone: 'book', cover: null }; }
     try { (${verify})(); (${verifyActivity})(({${render}}).render) } catch (e) {document.body.dataset.result=e.message}</script>`);
   const output = execFileSync(chrome, ['--headless', '--no-first-run', '--disable-background-networking',

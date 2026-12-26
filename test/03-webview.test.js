@@ -336,3 +336,33 @@ test('calendar uses chapter labels without storing web addresses or sign-in deta
   view.currentUrl = () => bareLogin;
   assert.equal(webMaterial(room, view), null);
 });
+
+test('Coursera hash login is never saved as a lecture position', () => {
+  const url = 'https://www.coursera.org/learn/ml#authMode=login';
+  assert.equal(isAuthUrl(url), true);
+  assert.equal(webview.studyUrl(url), null);
+});
+
+test('Coursera distinguishes preloaded frames from an active challenge and accepts only its local dialog form', async () => {
+  const location = new URL('https://www.coursera.org/learn/ml#authMode=login');
+  let challenge = false, action = 'javascript:void(0)', clicks = 0;
+  const runner = new AutoLoginRunner({
+    plugin: { store: { getSiteLoginForUrl: () => ({ domain: 'coursera.org' }) } },
+    credentials: { resolve: async () => ({ password: 'fixture' }) },
+  });
+  const button = { isConnected: true, getClientRects: () => [1], click: () => clicks++, getAttribute: () => null };
+  const field = { value: 'fixture', getClientRects: () => [1],
+    form: { querySelectorAll: () => [button], closest: () => true, getAttribute: () => action } };
+  const view = { currentUrl: () => location.href, wv: { executeJavaScript(code) {
+    return require('node:vm').runInNewContext(code, { location, URL, setTimeout: fn => fn(), document: {
+      querySelectorAll: selector => selector.includes('iframe') ? [{ checkVisibility: () => challenge }] :
+        selector.includes('type="password"') ? [field] : [],
+    }, MutationObserver: class { observe() {} disconnect() {} }, clearTimeout() {} });
+  } } };
+  await runner.run(view, location.href);
+  assert.equal(clicks, 1);
+  challenge = true;
+  runner.cooldowns.clear();
+  await runner.run(view, location.href);
+  assert.equal(clicks, 1);
+});

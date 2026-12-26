@@ -167,7 +167,7 @@ test('stamps an unprotected video frame and a timestamp into the left note', asy
     },
   };
   const markdown = await memory.stampVideoToNote(wv, chapterA, 'Chapter 1');
-  assert.equal(writes[0], 'images');
+  assert.equal(writes[0], 'Notes/media');
   assert.deepEqual(writes[1][1], captured);
   assert.equal(inserts[0], markdown);
   assert.equal(markdown,
@@ -242,7 +242,8 @@ test('captures an inner scrolling reader, a text anchor, and active video', asyn
     }],
   };
   const root = {};
-  const video = { currentTime: 34, paused: false, readyState: 4 };
+  const video = { currentTime: 34, paused: false, readyState: 4, duration: 100,
+    played: { length: 2, start: i => [0, 31][i], end: i => [12, 34][i] } };
   const wv = { executeJavaScript: async source => vm.runInNewContext(source, {
     document: {
       scrollingElement: root,
@@ -261,8 +262,75 @@ test('captures an inner scrolling reader, a text anchor, and active video', asyn
     textSnippet: 'A paragraph', anchorOffset: 14, scrollRange: 300,
   });
   assert.equal(result.videoTime, 34);
+  assert.equal(result.videoDuration, 100);
+  assert.deepEqual(structuredClone(result.playedRanges), [[0, 12], [31, 34]]);
   assert.equal(result.videoPlaying, true);
   assert.equal(result.navigationStartedAt, 1000);
   memory.markWebviewNavigation(wv);
   assert.ok((await memory.captureWebviewState(wv)).navigationStartedAt > 1000);
+});
+
+const { lectureKey, completed, registerLectureCommands } = require('../src/lib/lecture-progress');
+const playlist = 'https://www.youtube.com/playlist?list=class';
+const lecture = 'https://www.youtube.com/watch?v=one&list=class';
+
+test('playlist capture stays in the saved list and keys coverage by video', () => {
+  const { isSameBookOrCourse } = require('../src/lib/webview');
+  assert.ok(isSameBookOrCourse(playlist, lecture));
+  assert.ok(!isSameBookOrCourse(playlist, lecture + '2'));
+  assert.ok(!isSameBookOrCourse(playlist, lecture.replace('youtube.com', 'example.org')));
+  assert.equal(lectureKey(lecture + '&index=2&t=75'), lectureKey('https://youtu.be/one'));
+  assert.notEqual(lectureKey(lecture), lectureKey(lecture.replace('one', 'two')));
+  const link = 'https://www.coursera.org/learn/ml/lecture/abc/';
+  assert.equal(lectureKey(link + 'first'), lectureKey(link + 'renamed'));
+  assert.equal(lectureKey('https://www.coursera.org/learn/ml/home/week/1'), null);
+});
+
+test('seeking, overlapping watches and reloading count only unique watched time', () => {
+  const memory = new PositionMemory({});
+  let site = { url: playlist };
+  const capture = playedRanges => memory.updateWebsiteProgress(site,
+    { ...caught(0, 99), videoDuration: 100, playedRanges }, lecture);
+  const done = () => completed(site.lectures[lectureKey(lecture)]);
+  capture([[0, 50], [98, 100]]);
+  site = JSON.parse(JSON.stringify(site));
+  capture([[25, 92]]);
+  assert.equal(done(), false);
+  assert.equal(capture([[25, 92]]), false);
+  assert.equal(capture([[92, 93]]), true);
+  assert.equal(done(), true);
+  capture([[0, 1]]);
+  assert.equal(done(), true);
+});
+
+test('manual lecture status survives playback until automatic tracking resumes', async () => {
+  const commands = {};
+  const site = { url: playlist };
+  const reader = { currentUrl: () => lecture, websiteEntry: () => site };
+  let pending;
+  registerLectureCommands({
+    app: { workspace: { activeLeaf: { view: reader } } },
+    addCommand: command => { commands[command.id] = command.checkCallback; },
+    run: action => { pending = action(); }, store: { save: async () => {} },
+  });
+  const apply = async id => {
+    assert.ok(commands['lecture-' + id](false));
+    await pending;
+  };
+  const done = () => completed(site.lectures[lectureKey(lecture)]);
+  const original = Module._load;
+  try {
+    Module._load = function (id, ...args) {
+      if (id === 'obsidian') return { Notice: class {} };
+      return original.call(this, id, ...args);
+    };
+    await apply('complete');
+    assert.ok(done());
+    await apply('incomplete');
+    new PositionMemory({}).updateWebsiteProgress(site,
+      { ...caught(0, 100), videoDuration: 100, playedRanges: [[0, 100]] }, lecture);
+    assert.equal(done(), false);
+    await apply('automatic');
+    assert.ok(done());
+  } finally { Module._load = original; }
 });

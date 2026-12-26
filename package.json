@@ -6,6 +6,8 @@
   "scripts": {
     "build": "node scripts/build.js",
     "test": "node --test test/*.test.js",
-    "deploy": "node scripts/build.js && node scripts/deploy.js"
+    "deploy": "node scripts/build.js && node scripts/install-recorder.js && node scripts/deploy.js",
+    "package:recorder": "bash native/recorder/package.sh",
+    "test:recorder": "node --test test/*capture*.test.js && bash native/recorder/smoke.sh"
   }
 }

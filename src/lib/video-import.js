@@ -1,3 +1,4 @@
+const { youtubeId, downloadLecture } = require('./youtube-download');
 const { createHash } = require('node:crypto');
 
 // Electron transfers a complete ArrayBuffer between processes. Bound both sides.
@@ -60,6 +61,14 @@ function pickVideo() {
 async function embedVideo(app, note, source, check, notify, pick = pickVideo) {
   let bytes;
   if (source) {
+    const id = youtubeId(source.guest.getURL?.());
+    if (id) {
+      const selected = await source.guest.executeJavaScript(
+        'window.__shakthiVideoSelection === ' + JSON.stringify(source.selection) +
+        ' && window.__shakthiVideoTarget?.deref()?.isConnected === true');
+      if (!selected || youtubeId(source.guest.getURL()) !== id) throw Error('Select the lecture again.');
+      return downloadLecture(app, note, id, check, notify);
+    }
     notify('Copying video into ' + note.basename + '…');
     try { bytes = await source.guest.executeJavaScript(`(${readVideo})(${limit},${JSON.stringify(source.selection)})`); }
     catch { /* Player does not expose a readable file. */ }
@@ -82,12 +91,28 @@ async function embedVideo(app, note, source, check, notify, pick = pickVideo) {
   check();
   const { vault, fileManager } = app;
   const folder = note.path.slice(0, note.path.lastIndexOf('/') + 1) + 'media';
-  const id = createHash('sha256').update(new Uint8Array(bytes)).digest('hex').slice(0, 20);
-  const path = `${folder}/video-${id}.${ext}`;
   if (!vault.getAbstractFileByPath(folder)) await vault.createFolder(folder);
+  const digest = data => createHash('sha256').update(new Uint8Array(data)).digest('hex');
+  const hash = digest(bytes);
+  const directory = vault.getAbstractFileByPath(folder);
+  let video;
+  for (const file of directory.children || []) {
+    if (file.extension?.toLowerCase() !== ext || file.stat?.size !== bytes.byteLength) continue;
+    check();
+    if (digest(await vault.readBinary(file)) === hash) {
+      video = file;
+      break;
+    }
+  }
   check();
-  const video = vault.getAbstractFileByPath(path) || await vault.createBinary(path, bytes);
-  check();
+  if (!video) {
+    const base = note.basename.replace(/[\/:*?"<>|#^[\]]/g, ' ').replace(/\s+/g, ' ').trim() || 'Video';
+    let path = folder + '/' + base + '.' + ext;
+    for (let i = 2; vault.getAbstractFileByPathInsensitive?.(path) || vault.getAbstractFileByPath(path); i++) {
+      path = folder + '/' + base + ' ' + i + '.' + ext;
+    }
+    video = await vault.createBinary(path, bytes);
+  }
   return '!' + fileManager.generateMarkdownLink(video, note.path).replace(/^!/, '');
 }
 
