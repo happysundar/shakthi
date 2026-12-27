@@ -1,0 +1,14 @@
+<!doctype html><meta charset=utf-8><title>Organize as chapters</title>
+<style>
+body{margin:20px;background:#f0f5fb;color:#183451;font:14px "Plus Jakarta Sans",system-ui}main{display:flex;gap:24px;flex-wrap:wrap}section{width:442px}article{background:#fbfdff;border:1px solid #c9d9e9;border-radius:12px;overflow:hidden}header,div,footer{display:flex;align-items:center;gap:12px;padding:14px 16px}div,footer{border-top:1px solid #dce6f0}header{background:#e5effd;color:#2056a0}strong,span{flex:1}small{display:block;color:#536b84;margin-top:5px;font-size:12px}button,select{border:1px solid #9eb6d1;color:#225694;background:#fbfdff;border-radius:7px;padding:7px 10px;font:600 13px system-ui}h3{font:700 17px "Space Grotesk",system-ui}footer{justify-content:flex-end}footer button:last-child{background:#245caf;color:white;border-color:#184685}i{color:#54718e;font:13px monospace}svg{vertical-align:middle;margin-right:6px;stroke:currentColor;fill:none;stroke-width:1.8;width:16px;height:16px}output{display:block;padding:12px}button,select{cursor:pointer}
+</style><main></main><script>
+const names=['Narayana Sookhtham','Durga Sookhtham','Ganapathi Atharvana Shirisham','Gayathri Manthrams']
+const icon=d=>'<svg viewBox="0 0 24 24"><path d="'+d+'"/></svg>'
+const pdf=icon('M5 2h9l5 5v15H5zM14 2v6h5M8 12h8M8 16h6'), note=icon('M5 2h14v20H5zM3 6h4M3 12h4M3 18h4M10 7h6')
+for(const batch of [false,true]){
+const s=document.createElement('section')
+s.innerHTML='<h3>'+(batch?'B · Pair files in one dialog':'A · Edit directly in the sidebar')+'</h3><article><header><strong>'+(batch?'Organize as chapters<small>Shanti Japam Malayalam</small>':'Shanti Japam Malayalam<small>4 chapters</small></strong><button>Full PDF</button><strong style="display:none">')+'</strong></header>'+names.map((n,i)=>'<div><i>0'+(i+1)+'</i><span>'+n+(batch?'<small>'+(i===3?'Note only':i===1?'PDF only':'PDF and note')+'</small>':i===0?'<small>Also in full PDF · p. 119</small>':'')+'</span>'+(batch?'<select aria-label="Note for '+n+'">'+['Choose note',...names].map((v,j)=>'<option '+(j===(i===1?0:i+1)?'selected':'')+'>'+v.slice(0,16)+(v.length>16?'…':'')+'</option>').join('')+'</select>':'<button>'+ (i===3?'+ ':pdf)+'PDF</button><button>'+(i===1?'+ ':note)+'Note</button>')+'</div>').join('')+'<footer>'+(batch?'<button>Cancel</button><button>Save chapters</button>':'<button>+ Add chapter</button>')+'</footer></article><output></output>'
+s.onclick=e=>{if(e.target.closest('button'))s.querySelector('output').textContent='Preview only · '+e.target.closest('button').innerText}
+document.querySelector('main').append(s)
+}
+</script>

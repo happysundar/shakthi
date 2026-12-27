@@ -1,0 +1,42 @@
+<!doctype html><!-- Three placements for Details in the classroom book row. -->
+<meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Book details prototype</title>
+<style>
+body{background:#f2f6fc;color:#193456;font:14px "Plus Jakarta Sans",system-ui;margin:16px}
+main{max-width:470px;margin:auto}article{background:#fafdff;border:1px solid #cbd9ea;border-radius:10px;padding:11px;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+h3{font:700 15px "Space Grotesk",system-ui;margin:16px 0 7px}
+button,nav a{border:1px solid #96afd1;background:#fafdff;border-radius:6px;color:#214f91;font:600 13px "Plus Jakarta Sans",system-ui;padding:6px 9px;cursor:pointer;text-decoration:none}
+div{flex:1;min-width:105px}strong{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#255aaa}
+small{display:flex;align-items:center;gap:5px;color:#4c6380;font-size:13px;flex-wrap:wrap}
+svg{width:16px;height:16px;stroke:currentColor;stroke-width:1.7;fill:none}
+section{display:flex;align-items:center;gap:8px;width:100%;flex-wrap:wrap}section small{margin-right:auto}
+nav{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);display:flex;gap:6px}a[aria-current]{background:#2457aa;color:white}
+aside{padding:12px;background:white;line-height:2;overflow-wrap:anywhere}
+article[data-row="A"]{padding:16px;gap:12px 10px}
+article[data-row="A"] strong{line-height:20px;margin-bottom:10px;white-space:normal;overflow-wrap:anywhere}
+article[data-row="A"] small{line-height:20px;gap:8px 22px}
+article small span,article button{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+article small span{gap:8px}
+article button{height:32px;padding:0 10px}
+article button[aria-label]{width:32px;padding:0}
+article button:focus-visible{outline:2px solid #255aaa;outline-offset:3px}
+main{container-type:inline-size;padding-bottom:64px}
+@container (max-width:370px){
+ article[data-row="A"] div{flex-basis:calc(100% - 26px);min-width:0}
+ article[data-row="A"] button[aria-expanded]{margin-left:26px}
+}
+</style>
+<main></main><nav></nav>
+<script>
+const variant=new URLSearchParams(location.search).get('variant')||'All'
+const icon=paths=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+paths+'</svg>'
+const formats='<small><span>'+icon('<circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/>')+'Manning online</span><span>'+icon('<path d="M5 2h9l5 5v15H5zM14 2v6h5M8 12h8M8 16h6"/>')+'PDF</span></small>'
+const title='<strong title="AI Agents in Action">AI Agents in Action</strong>', arrow=icon('<path d="m6 9 6 6 6-6"/>'), more='<button disabled aria-label="Material actions">•••</button>', details='<button aria-expanded="false">'+icon('<path d="M12 7v14M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-5a4 4 0 0 0-4 3 4 4 0 0 0-4-3z"/>')+'Details</button>'
+const rows=[arrow+'<div>'+title+formats+'</div>'+details+more,arrow+'<div>'+title+'</div>'+more+'<section>'+formats+details+'</section>',arrow+'<div>'+title+formats+'</div>'+more+'<section>'+details+'<small>Notes · Resources · Index</small></section>']
+for(const key of ['All','A','B','C']){
+document.querySelector('nav').innerHTML+='<a '+(variant===key?'aria-current="page"':'')+' href="?variant='+key+'">'+key+'</a>'
+if(key==='All'||variant!=='All'&&key!==variant)continue
+const i='ABC'.indexOf(key)
+document.querySelector('main').innerHTML+='<h3>'+key+' · '+['Beside the title','Beside the formats','With a preview of the tabs'][i]+'</h3><article data-row="'+key+'">'+rows[i]+'</article><aside hidden>Notes　 <b>Resources</b>　 Index<br>AI_Agents_in_Action_Second_Edition.pdf</aside>'
+}
+for(const b of document.querySelectorAll('[aria-expanded]'))b.onclick=()=>{const pane=b.closest('article').nextElementSibling;pane.hidden=!pane.hidden;b.setAttribute('aria-expanded',String(!pane.hidden))}
+</script>
