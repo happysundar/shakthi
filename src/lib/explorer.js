@@ -135,7 +135,8 @@ class ExplorerManager {
         classroom?.pdfPaths, classroom?.pdfStates, classroom?.canvasPaths, classroom?.notePaths, classroom?.folderPaths,
         classroom?.websites.filter(site => site.course).map(site => Object.entries(site.lectures || {})
           .map(([key, record]) => [key, record.override, record.automatic, !!record.ranges?.length])),
-        classroom?.pdfChapters, classroom?.chapterDirs, classroom?.chapterNotes, classroom?.supplements, classroom?.topicLinks, classroom?.doneMaterials, classroom?.removedMaterials, [...this.openFolders],
+        classroom?.pdfChapters, classroom?.chapterDirs, classroom?.chapterNotes, classroom?.supplements, classroom?.topicLinks,
+        classroom?.activeBookKey, classroom?.bookLayouts, classroom?.doneMaterials, classroom?.removedMaterials, [...this.openFolders],
       ]);
       if (force || attached || entry.panelKey !== panelKey) {
         entry.panelKey = panelKey;
@@ -546,6 +547,25 @@ class ExplorerManager {
     };
     panel.dataset.bookPrefix ||= `sh-book-${randomUUID()}`;
     let branchNumber = 0;
+    const activeBook = library.books.find(b => b.key === classroom.activeBookKey) || library.books[0] || null;
+    const resolveBookNote = book => {
+      const entry = classroom.bookLayouts?.[book.key] || (book.originKey && classroom.bookLayouts?.[book.originKey]);
+      for (const candidate of [entry?.savedLayout?.activeLeftFile, entry?.pinnedNote]) {
+        if (candidate && !excluded(classroom, candidate) && app.vault.getAbstractFileByPath(candidate)) return candidate;
+      }
+      if (book.files?.length) {
+        const latest = book.files.reduce((best, file) =>
+          !best || (file?.stat?.mtime ?? 0) >= (best?.stat?.mtime ?? 0) ? file : best, null);
+        return latest?.path || book.files[0].path;
+      }
+      if (book.folder) {
+        const idxPath = this.plugin.bookNotes?.indexPath(book.folder);
+        if (idxPath && !excluded(classroom, idxPath) && app.vault.getAbstractFileByPath(idxPath)) return idxPath;
+      }
+      const linked = (classroom.topicLinks || []).find(l => l.book === book.key && !excluded(classroom, l.topic));
+      if (linked && app.vault.getAbstractFileByPath(linked.topic)) return linked.topic;
+      return null;
+    };
     const row = (parent, icon, title, meta, open, field, value) => {
       const wrap = parent.createDiv({ cls: 'sh-material' });
       const button = wrap.createEl('button', { cls: 'sh-row' });
@@ -576,8 +596,11 @@ class ExplorerManager {
         if (item) library.drag(button, item);
       if (book) {
         wrap.classList.add('sh-library-book');
+        if (!focused && activeBook === book) wrap.setAttribute('aria-current', 'true');
         require('./book-focus').renderBookFormats(subtitle, book, setIcon);
         button.dataset.shakthiControl = 'book-' + book.key;
+        button.onclick = event => this.run(() =>
+          layout.activateBook ? layout.activateBook(classroom.id, book) : open(event));
         library.target(wrap, book);
       } else if (value?.course && !isDone(classroom, value)) {
         library.target(wrap, value);
@@ -628,6 +651,49 @@ class ExplorerManager {
         'aria-label': 'Actions for ' + title, 'aria-haspopup': 'menu', title: 'Material actions',
       } });
       setIcon(more, 'ellipsis');
+      if (book && !focused && activeBook === book) {
+        const strip = wrap.createDiv({ cls: 'sh-book-pair-strip' });
+        const notePath = resolveBookNote(book);
+        const noteName = notePath ? notePath.split('/').pop().replace(/\.(md|canvas)$/i, '') : 'Choose note…';
+        const notePill = strip.createEl('button', {
+          cls: 'sh-book-note-pill',
+          attr: {
+            type: 'button',
+            title: notePath ? 'Note: ' + notePath + ' (click to change)' : 'Pin or create a note for ' + title,
+            'aria-label': notePath ? 'Note for ' + title + ': ' + noteName : 'Choose note for ' + title,
+          },
+        });
+        notePill.dataset.shakthiControl = 'book-note-' + book.key;
+        prependIcon(notePill, 'file-text');
+        notePill.createSpan({ cls: 'sh-book-note-label', text: noteName });
+        notePill.onclick = event => {
+          event.stopPropagation?.();
+          this.promptBookNotePicker(classroom, book);
+        };
+        const savePill = strip.createEl('button', {
+          cls: 'sh-book-save-pill',
+          text: 'Save view',
+          attr: {
+            type: 'button',
+            title: 'Save current note and reading position for ' + title,
+            'aria-label': 'Save view for ' + title,
+          },
+        });
+        savePill.dataset.shakthiControl = 'save-book-' + book.key;
+        prependIcon(savePill, 'save');
+        savePill.onclick = event => {
+          event.stopPropagation?.();
+          this.run(async () => {
+            savePill.disabled = true;
+            try {
+              await layout.saveBookLayout(classroom.id, book.key);
+              new Notice('Saved view for ' + title);
+            } finally {
+              savePill.disabled = false;
+            }
+          });
+        };
+      }
       more.onclick = button.oncontextmenu = event => {
         event.preventDefault();
         event.stopPropagation();
@@ -646,7 +712,21 @@ class ExplorerManager {
         if (book && require('./web-outline').publisher(book.url))
           add('Refresh outline', 'refresh-cw', () => this.run(() =>
             require('./web-outline').refreshWebBook(this, classroom, book, open)));
-        if (book && !focused) add('Open book', 'book-open-text', () => this.run(open));
+        if (book && !focused) {
+          add('Open book', 'book-open-text', () => this.run(() =>
+            layout.activateBook ? layout.activateBook(classroom.id, book) : open()));
+          add('Save book view', 'save', () => this.run(async () => {
+            await layout.saveBookLayout(classroom.id, book.key);
+            new Notice('Saved view for ' + title);
+          }));
+          if (classroom.bookLayouts?.[book.key]?.manualLayout) {
+            add('Restore saved book view', 'history', () => this.run(async () => {
+              await layout.restoreBookLayout(classroom.id, book.key);
+              new Notice('Restored saved view for ' + title);
+            }));
+          }
+          add('Pin note to book…', 'file-text', () => this.promptBookNotePicker(classroom, book));
+        }
         if (value?.course) {
           add('Rename course…', 'pencil', () => this.promptRenameMaterialName(classroom, value));
           if ((value.course.items || []).length > 1) {
@@ -1347,6 +1427,33 @@ class ExplorerManager {
     list.splice(toIdx, 0, moved);
     await this.plugin.store.save();
     this.refresh(true);
+  }
+
+  promptBookNotePicker(room, book) {
+    const { app, layout } = this.plugin;
+    const files = app.vault.getMarkdownFiles?.() || app.vault.getFiles?.()?.filter(f => f.extension === 'md') || [];
+    const bookFiles = new Set((book.files || []).map(f => f.path));
+    const sorted = [
+      ...(book.files || []),
+      ...files.filter(f => !bookFiles.has(f.path)),
+    ];
+    const label = book.label || book.name || 'book';
+    const newChoice = { isNew: true, label: `New note for "${label}"…` };
+    const choices = [newChoice, ...sorted.map(f => ({ file: f, label: f.path }))];
+    const explorer = this;
+    const picker = new class extends FuzzySuggestModal {
+      getItems() { return choices; }
+      getItemText(item) { return item.label; }
+      onChooseItem(item) {
+        if (item.isNew) {
+          explorer.promptBookNotes(room, book.value, true);
+        } else {
+          explorer.run(() => layout.pinNoteToBook(room.id, book, item.file.path));
+        }
+      }
+    }(app);
+    picker.setPlaceholder('Choose or create a note for ' + label);
+    picker.open();
   }
 
   promptBookNotes(room, value, chapter, initialTitle = '') {

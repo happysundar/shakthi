@@ -20,7 +20,7 @@ function captureTree(workspace, notes, readers) {
   return visit(workspace.rootSplit);
 }
 
-async function restoreTree(manager, room, saved) {
+async function restoreTree(manager, room, saved, options = {}) {
   const { workspace } = manager;
   const { excluded } = require('./materials');
   function prune(node) {
@@ -34,7 +34,7 @@ async function restoreTree(manager, room, saved) {
         }
         const source = saved.rightItems[tab.reader];
         if (!source || excluded(room, source.kind === 'pdf' ? source.file : source)) return [];
-        const item = manager.resolveReaderItem(room, source);
+        const item = manager.resolveReaderItem(room, source, options);
         return manager.validReaderItem(item) ? [{ ...tab, item }] : [];
       });
       return tabs.length ? { ...node, tabs } : null;

@@ -222,3 +222,19 @@ test('videos and demoted links can attach as book supplements and toggle between
   await pending;
   assert.equal(blogSite.asLink, true);
 });
+
+test('multiple web articles on the same domain coexist as separate books in libraryFor', () => {
+  const post1 = { id: 'z1', title: 'Streaming Features', url: 'https://www.zipline.ai/blog/approaches-to-streaming-features' };
+  const post2 = { id: 'z2', title: 'Backfill Engine', url: 'https://www.zipline.ai/blog/backfill-engine' };
+  const room = { websites: [post1, post2], pdfPaths: [], notePaths: [], folderPaths: [] };
+  const plugin = {
+    app: { vault: { getAbstractFileByPath: () => null }, metadataCache: { getFileCache: () => null } },
+    getActiveClassroom: () => room,
+    layout: { enqueue: fn => fn() },
+    store: { data: {}, getClassroom: () => room, save: async () => {} },
+  };
+  plugin.bookNotes = new BookNotes(plugin);
+  const explorer = { plugin, run: fn => fn(), refresh() {} };
+  const lib = libraryFor(explorer, room, room);
+  assert.deepEqual(lib.books.map(b => b.label), ['Streaming Features', 'Backfill Engine']);
+});

@@ -172,6 +172,20 @@ function editMaterial(room, field, value, operation, destination) {
           setProp(room, 'chapterNotes', Object.keys(nextChapterNotes).length ? nextChapterNotes : undefined);
         }
       }
+      if (room.bookLayouts?.[srcKey]) {
+        setProp(destination, 'bookLayouts', {
+          ...destination.bookLayouts,
+          [srcKey]: structuredClone(room.bookLayouts[srcKey]),
+        });
+        if (remove) {
+          const nextBookLayouts = { ...room.bookLayouts };
+          delete nextBookLayouts[srcKey];
+          setProp(room, 'bookLayouts', Object.keys(nextBookLayouts).length ? nextBookLayouts : undefined);
+        }
+      }
+      if (remove && room.activeBookKey === srcKey) {
+        setProp(room, 'activeBookKey', null);
+      }
       for (const [suppKey, parentKey] of Object.entries(room.supplements || {})) {
         if (parentKey !== srcKey) continue;
         const found = findBySourceKey(room, suppKey);
@@ -237,11 +251,15 @@ function editMaterial(room, field, value, operation, destination) {
     setProp(room, field, room[field].filter(path => path !== item));
     if (room.removedMaterials?.includes(key)) mark(room, 'removedMaterials', key, false);
   } else if (operation === 'remove') {
+    const srcKey = sourceKeyOf(field, item);
+    if (srcKey && room.activeBookKey === srcKey) setProp(room, 'activeBookKey', null);
     const source = room[field];
     record(() => source.splice(index, 1), () => source.splice(index, 0, item));
     mark(room, 'removedMaterials', key, true);
     mark(room, 'doneMaterials', key, false);
   } else if (operation === 'done' || operation === 'restore') {
+    const srcKey = sourceKeyOf(field, item);
+    if (operation === 'done' && srcKey && room.activeBookKey === srcKey) setProp(room, 'activeBookKey', null);
     mark(room, 'doneMaterials', key, operation === 'done');
   }
   // Refuse stale undo after Sync or settings changes. Never roll back study time.

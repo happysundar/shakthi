@@ -60,6 +60,13 @@ test('deep move of a book carries chapterDirs, supplements, pdfChapters, webOutl
     hiddenOutlineEntries: { [webKey]: ['https://livebook.manning.com/book/agents/preface'] },
     pdfChapters: { 'Full.pdf': [{ title: 'One', pdf: 'Part1.pdf', note: 'Part1.md' }] },
     topicLinks: [{ topic: 'Topic.md', book: webKey, chapter: '📚 Book Notes/Agents/Ch1.md' }],
+    activeBookKey: webKey,
+    bookLayouts: {
+      [webKey]: {
+        pinnedNote: '📚 Book Notes/Agents/Ch1.md',
+        savedLayout: { mode: 'split', leftFiles: ['📚 Book Notes/Agents/Ch1.md'], updatedAt: 10 },
+      },
+    },
   });
   const b = normalizeClassroom({ name: 'Target' });
   const moveBook = editMaterial(a, 'websites', site, 'move', b);
@@ -73,6 +80,9 @@ test('deep move of a book carries chapterDirs, supplements, pdfChapters, webOutl
   assert.equal(b.webOutlines[webKey].length, 1);
   assert.equal(b.hiddenOutlineEntries[webKey].length, 1);
   assert.equal(b.topicLinks.length, 1);
+  assert.equal(b.bookLayouts[webKey].pinnedNote, '📚 Book Notes/Agents/Ch1.md');
+  assert.equal(a.bookLayouts, undefined);
+  assert.equal(a.activeBookKey, null);
   assert.deepEqual(b.notePaths, ['Topic.md']);
   assert.equal(a.chapterDirs, undefined);
   assert.equal(a.supplements, undefined);
@@ -80,6 +90,8 @@ test('deep move of a book carries chapterDirs, supplements, pdfChapters, webOutl
   assert.equal(a.websites.length, 1);
   assert.equal(a.chapterDirs[webKey], '📚 Book Notes/Agents');
   assert.equal(a.supplements[suppKey], webKey);
+  assert.equal(a.bookLayouts[webKey].pinnedNote, '📚 Book Notes/Agents/Ch1.md');
+  assert.equal(a.activeBookKey, webKey);
   assert.deepEqual(b.websites, []);
   assert.deepEqual(b.pdfPaths, []);
 

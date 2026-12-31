@@ -7,9 +7,9 @@ Each book in a classroom owns its own full split-pane workspace view (left note 
 ## Requirements
 
 1. **Per-book saved layouts (`room.bookLayouts[bookKey]`)**:
-   - Each classroom stores `activeBookKey: string | null` and `bookLayouts: Record<string, { savedLayout?: LayoutSnapshot, manualLayout?: LayoutSnapshot, pinnedNote?: string }>`.
-   - Clicking a book in `Books` snapshots the outgoing book (or classroom) layout, sets `room.activeBookKey = book.key`, and applies that book's layout (replacing the left and right tab sets with that book's tabs).
-   - While `room.activeBookKey` is set, workspace layout changes auto-save into both `room.bookLayouts[activeBookKey].savedLayout` and `room.savedLayout`, while always resolving the book's live reading position (`resumeUrl`, `scrollState`, `pdfStates[file]`).
+   - Each classroom stores `activeBookKey: string | null` and `bookLayouts: Record<string, { savedLayout?: LayoutSnapshot, manualLayout?: LayoutSnapshot, normalLayout?: LayoutSnapshot, pinnedNote?: string }>`.
+   - Clicking a book in `Books` snapshots the outgoing book (or classroom) layout, sets `room.activeBookKey = book.key`, and applies that book's layout (replacing the left and right tab sets with that book's tabs, including its `split`, `full`, or freeform `normal` pane tree mode).
+   - While `room.activeBookKey` is set, workspace layout changes auto-save into both `room.bookLayouts[activeBookKey]` (`savedLayout` and `normalLayout`) and `room.savedLayout`, while always resolving the book's live reading position (`resumeUrl`, `scrollState`, `pdfStates[file]`).
 2. **First-open note & reader seeding for a book**:
    - When a book is clicked and has no prior `savedLayout`, its initial view opens:
      - **Right pane**: the book itself at its live reading location (`resumeUrl`/`scrollState` for web, `pdfStates[pdf]` for PDF).
@@ -17,7 +17,7 @@ Each book in a classroom owns its own full split-pane workspace view (left note 
 3. **Variant B two-pill split strip on the active book card**:
    - The active book card in `Books` sets `aria-current="true"` and renders a compact `.sh-book-pair-strip` footer row beneath the main book row:
      - Left pill (`.sh-book-note-pill`): shows the active/paired note basename (or `Pin note…` if none) with a `file-text` icon. Clicking opens a `FuzzySuggestModal` to pick/pin a note (or create a new book note) and opens it in the left pane.
-     - Right pill (`.sh-book-save-pill`): `Save view` button with a `pin` / `save` icon that checkpoints the current left note(s) and exact right reader location (`url`, `scrollState`, `videoTime`, or PDF `page` and `zoom`) into `room.bookLayouts[book.key].manualLayout` and `pinnedNote`.
+     - Right pill (`.sh-book-save-pill`): `Save view` button with the `save` icon (matching the top toolbar save icon, never a pushpin) that checkpoints the current view (`split`, `full`, or `normal` tree), left note(s), and exact right reader location (`url`, `scrollState`, `videoTime`, or PDF `page` and `zoom`) into `room.bookLayouts[book.key].manualLayout` and `pinnedNote`.
    - The book's `⋯` menu includes `Save book view`, `Restore saved book view` (when `manualLayout` exists, jumping back to the exact checkpointed note + URL/page), and `Pin note to book…`.
 4. **Distinct book keys for same-domain web articles**:
    - `sourceInfo(value)` preserves the normalized URL pathname (`url.origin + pathname`) for non-publisher websites so multiple articles on the same domain (such as two blog posts on `www.zipline.ai`) have distinct `book.key` values and coexist in `Books`.

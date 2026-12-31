@@ -64,3 +64,40 @@ test('upgrades original Sync keys without replacing existing classrooms or progr
   assert.equal('bundles' in data, false);
   assert.equal(store.mergeExternalData({ ...original, classrooms: [] }).classrooms.length, 0);
 });
+
+test('mergeExternalData merges per-book savedLayout, manualLayout, and normalLayout by updatedAt', () => {
+  const store = new ShakthiStore({});
+  const bookKey = 'web:https://www.zipline.ai/blog/approaches-to-streaming-features';
+  store.data.classrooms = [{
+    id: 'room1',
+    name: 'Feature Store Topics',
+    activeBookKey: bookKey,
+    bookLayouts: {
+      [bookKey]: {
+        pinnedNote: '📚 Book Notes/Zipline/local.md',
+        savedLayout: { mode: 'split', leftFiles: ['local.md'], updatedAt: 200 },
+        manualLayout: { mode: 'split', leftFiles: ['old-manual.md'], updatedAt: 100 },
+        normalLayout: { mode: 'normal', leftFiles: ['local-normal.md'], updatedAt: 300 },
+      },
+    },
+  }];
+  store.mergeExternalData({
+    classrooms: [{
+      id: 'room1',
+      name: 'Feature Store Topics',
+      activeBookKey: bookKey,
+      bookLayouts: {
+        [bookKey]: {
+          pinnedNote: '📚 Book Notes/Zipline/remote.md',
+          savedLayout: { mode: 'split', leftFiles: ['remote-stale.md'], updatedAt: 150 },
+          manualLayout: { mode: 'split', leftFiles: ['new-manual.md'], updatedAt: 250 },
+          normalLayout: { mode: 'normal', leftFiles: ['remote-normal.md'], updatedAt: 120 },
+        },
+      },
+    }],
+  });
+  const merged = store.getClassroom('room1').bookLayouts[bookKey];
+  assert.deepEqual(merged.savedLayout.leftFiles, ['local.md']);
+  assert.deepEqual(merged.manualLayout.leftFiles, ['new-manual.md']);
+  assert.deepEqual(merged.normalLayout.leftFiles, ['local-normal.md']);
+});

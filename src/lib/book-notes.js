@@ -20,6 +20,7 @@ function sourceInfo(value) {
   const host = url.hostname;
   let name = value.title || host;
   let video = false;
+  let originKey = null;
   const oreilly = url.pathname.match(/^\/library\/view\/([^/]+)\/([^/]+)/);
   const manning = url.pathname.match(/^\/books?\/([^/]+)/);
   const course = url.pathname.match(/^\/learn\/([^/]+)/);
@@ -38,9 +39,12 @@ function sourceInfo(value) {
     else if (id) url.href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(id);
     video = true;
   } else {
-    url.href = url.origin + '/';
+    originKey = 'web:' + url.origin + '/';
+    url.search = '';
+    url.hash = '';
+    url.href = url.origin + (url.pathname.replace(/\/+$/, '') || '/');
   }
-  return { key: 'web:' + url.href, name, url: url.href, original, video };
+  return { key: 'web:' + url.href, ...(originKey && { originKey }), name, url: url.href, original, video };
 }
 
 function webLink(label, url) {
@@ -92,8 +96,25 @@ class BookNotes {
     }).filter(Boolean))];
   }
 
-  folder(source, room = this.plugin.getActiveClassroom?.()) {
+  resolveKey(source, room = this.plugin.getActiveClassroom?.()) {
     const key = room?.supplements?.[source.key] || source.key;
+    const dirs = room?.chapterDirs || {};
+    const globalDirs = this.plugin.store?.data?.bookFolders || {};
+    if (Object.hasOwn(dirs, key) || Object.hasOwn(globalDirs, key)) return key;
+    if (!source.originKey) return key;
+    const sameOriginSites = (room?.websites || []).filter(site => {
+      try { return !site.course && sourceInfo(site).originKey === source.originKey; } catch { return false; }
+    });
+    if (sameOriginSites.length <= 1) {
+      if (Object.hasOwn(dirs, source.originKey) || Object.hasOwn(globalDirs, source.originKey)) return source.originKey;
+      const match = Object.keys(dirs).find(k => k.startsWith(source.originKey) && dirs[k]);
+      if (match && !sameOriginSites.some(site => sourceInfo(site).key === key)) return match;
+    }
+    return key;
+  }
+
+  folder(source, room = this.plugin.getActiveClassroom?.()) {
+    const key = this.resolveKey(source, room);
     const path = Object.hasOwn(room?.chapterDirs || {}, key)
       ? room.chapterDirs[key] : this.plugin.store.data.bookFolders?.[key];
     return path &&
@@ -215,7 +236,8 @@ class BookNotes {
     const update = text => indexContent(text, source, notes, indexPath, app.metadataCache);
     const text = await vault.cachedRead(index);
     if (update(text) !== text) await vault.process(index, update);
-    (room.chapterDirs ||= {})[room.supplements?.[source.key] || source.key] = folder;
+    const targetKey = this.resolveKey(source, room);
+    (room.chapterDirs ||= {})[targetKey] = folder;
     if (!room.folderPaths.includes(folder)) room.folderPaths.push(folder);
     await store.save();
     explorer.refresh(true);

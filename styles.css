@@ -1645,11 +1645,63 @@ body[data-shakthi-size] .mod-root :is(.markdown-preview-view,.markdown-source-vi
   gap: 8px;
   padding: 5px 12px;
 }
+.shakthi-classroom-panel .sh-library-book.sh-outline-head[aria-current="true"] {
+  flex-wrap: wrap;
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .shakthi-classroom-panel .sh-list .sh-library-book.sh-outline-head > button.sh-row {
+  flex: 1 1 0;
+  min-width: 0;
   gap: 10px;
   padding: 3px 0;
   font-size: 14px;
   line-height: 20px;
+}
+.shakthi-classroom-panel .sh-book-pair-strip {
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.shakthi-classroom-panel .sh-book-pair-strip > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: 600 12px/1 var(--font-interface);
+  cursor: pointer;
+}
+.shakthi-classroom-panel .sh-book-pair-strip > button.sh-book-note-pill {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: flex-start;
+  background: var(--wash);
+  color: var(--ink);
+}
+.shakthi-classroom-panel .sh-book-note-pill .sh-book-note-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.shakthi-classroom-panel .sh-book-pair-strip > button.sh-book-save-pill {
+  flex: none;
+  white-space: nowrap;
+  background: var(--wash);
+  border-color: var(--edge);
+  color: var(--accent);
+}
+.shakthi-classroom-panel .sh-book-pair-strip .shakthi-btn-icon {
+  display: inline-flex;
+  flex: none;
 }
 .shakthi-classroom-panel .sh-list .sh-library-book.sh-outline-head > .sh-row > .shakthi-btn-icon {
   display: none;
@@ -1702,6 +1754,10 @@ body[data-shakthi-size] .mod-root :is(.markdown-preview-view,.markdown-source-vi
     width: 1px;
     height: 1px;
   }
+}
+@container (max-width: 300px) {
+  .shakthi-classroom-panel .sh-list .sh-library-book.sh-outline-head .sh-outline-label small.sh-book-formats { display: none; }
+  .shakthi-classroom-panel .sh-library-book button.sh-book-details { padding-inline: 7px; }
 }
 .shakthi-classroom-panel .sh-outline-arrow,
 .shakthi-classroom-panel .sh-outline-head button[aria-expanded=true] { color: var(--accent); }

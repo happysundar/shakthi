@@ -95,6 +95,24 @@ test('playlist videos share a book; unrelated playlists and books do not', () =>
   assert.notEqual(key('https://youtu.be/one?list=abc'), key('https://youtu.be/one?list=def'));
   assert.equal(key('https://livebook.manning.com/book/abc/chapter-1'), key('https://livebook.manning.com/book/abc/chapter-2'));
   assert.notEqual(key('https://livebook.manning.com/book/def'), key('https://livebook.manning.com/book/abc'));
+  assert.notEqual(
+    key('https://www.zipline.ai/blog/approaches-to-streaming-features'),
+    key('https://www.zipline.ai/blog/backfill-engine'),
+  );
+});
+
+test('legacy origin chapterDirs still resolve for a single domain book while separate articles stay distinct', async () => {
+  const { notes, room, vault } = fixture();
+  const folder = ROOT + '/Zipline';
+  vault.createFolder(ROOT);
+  vault.createFolder(folder);
+  room.chapterDirs = { 'web:https://www.zipline.ai/': folder };
+  const article1 = { id: 'z1', url: 'https://www.zipline.ai/blog/approaches-to-streaming-features', title: 'Streaming' };
+  room.websites = [article1];
+  assert.equal(notes.folder(sourceInfo(article1), room), folder);
+  const article2 = { id: 'z2', url: 'https://www.zipline.ai/blog/backfill-engine', title: 'Backfill' };
+  room.websites = [article1, article2];
+  assert.equal(notes.folder(sourceInfo(article2), room), null);
 });
 
 test('a new PDF note links to the open page, not the last autosave', async () => {

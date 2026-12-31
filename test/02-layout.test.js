@@ -503,3 +503,145 @@ test('manual Normal restore drops missing files without shifting the remaining t
   assert.deepEqual(layout.rootLeaves().map(leaf => leaf.state.file), ['Draw.canvas', 'Study/Latest.md']);
   assert.equal(workspace.activeLeaf.state.file, 'Study/Latest.md');
 });
+
+test('activateBook swaps full left and right tab sets per book and auto-snapshots each book view', async () => {
+  const { layout, workspace, classrooms, files } = fixture();
+  const room = classrooms[0];
+  const ziplineSite = {
+    id: 'zipline',
+    title: 'Approaches To Streaming Features',
+    url: 'https://www.zipline.ai/blog/approaches-to-streaming-features',
+    resumeUrl: 'https://www.zipline.ai/blog/approaches-to-streaming-features#pitc',
+  };
+  room.websites.push(ziplineSite);
+  for (const [p, mtime] of [
+    ['📚 Book Notes/Zipline/zipline_streaming_feature_notes.md', 10],
+    ['📚 Book Notes/Book/book_chapter_1.md', 20],
+  ]) {
+    files.set(p, { path: p, basename: p.split('/').pop().slice(0, -3), stat: { mtime } });
+  }
+  const bookA = {
+    key: 'web:https://www.zipline.ai/blog/approaches-to-streaming-features',
+    url: ziplineSite.url,
+    value: ziplineSite,
+    files: [files.get('📚 Book Notes/Zipline/zipline_streaming_feature_notes.md')],
+    extras: [],
+  };
+  const bookB = {
+    key: 'pdf:Book.pdf',
+    pdf: 'Book.pdf',
+    value: 'Book.pdf',
+    files: [files.get('📚 Book Notes/Book/book_chapter_1.md')],
+    extras: [],
+  };
+
+  await layout.activateClassroom(room.id);
+  await layout.activateBook(room.id, bookA);
+  assert.equal(room.activeBookKey, bookA.key);
+  let [left, right] = workspace.rootSplit.children;
+  assert.deepEqual(left.children.map(l => l.state.file), ['📚 Book Notes/Zipline/zipline_streaming_feature_notes.md']);
+  assert.equal(right.children.length, 1);
+  assert.equal(right.children[0].state.id, 'zipline');
+
+  // Open an extra topic note while studying Book A
+  await layout.openNoteOrCanvasInLeftPane('Notes/Ideas.md');
+  await layout.snapshot(room);
+  assert.deepEqual(room.bookLayouts[bookA.key].savedLayout.leftFiles, [
+    '📚 Book Notes/Zipline/zipline_streaming_feature_notes.md',
+    'Notes/Ideas.md',
+  ]);
+
+  // Switch to Book B: replaces left and right tabs with Book B's view
+  await layout.activateBook(room.id, bookB);
+  assert.equal(room.activeBookKey, bookB.key);
+  [left, right] = workspace.rootSplit.children;
+  assert.deepEqual(left.children.map(l => l.state.file), ['📚 Book Notes/Book/book_chapter_1.md']);
+  assert.equal(right.children.length, 1);
+  assert.equal(right.children[0].state.file, 'Book.pdf');
+  assert.equal(right.children[0].state.page, 8);
+
+  // Advance Book B PDF to page 22 and switch back to Book A
+  right.children[0].state.page = 22;
+  await layout.activateBook(room.id, bookA);
+  [left, right] = workspace.rootSplit.children;
+  assert.deepEqual(left.children.map(l => l.state.file), [
+    '📚 Book Notes/Zipline/zipline_streaming_feature_notes.md',
+    'Notes/Ideas.md',
+  ]);
+  assert.equal(left.children[left.currentTab].state.file, 'Notes/Ideas.md');
+  assert.equal(right.children[0].state.id, 'zipline');
+
+  // Switching back to Book B resumes live PDF progress (page 22)
+  await layout.activateBook(room.id, bookB);
+  [, right] = workspace.rootSplit.children;
+  assert.equal(right.children[0].state.page, 22);
+});
+
+test('saveBookLayout checkpoints note and reader location while normal clicks use live progress until restoreBookLayout', async () => {
+  const { layout, workspace, classrooms, files } = fixture();
+  const room = classrooms[0];
+  files.set('📚 Book Notes/Book/ch1.md', { path: '📚 Book Notes/Book/ch1.md', basename: 'ch1', stat: { mtime: 5 } });
+  files.set('📚 Book Notes/Book/ch2.md', { path: '📚 Book Notes/Book/ch2.md', basename: 'ch2', stat: { mtime: 6 } });
+  const pdfBook = {
+    key: 'pdf:Book.pdf',
+    pdf: 'Book.pdf',
+    value: 'Book.pdf',
+    files: [files.get('📚 Book Notes/Book/ch1.md')],
+    extras: [],
+  };
+
+  await layout.activateClassroom(room.id);
+  await layout.activateBook(room.id, pdfBook);
+  let [left, right] = workspace.rootSplit.children;
+  right.children[0].state.page = 14;
+  await layout.saveBookLayout(room.id, pdfBook.key);
+  assert.equal(room.bookLayouts[pdfBook.key].pinnedNote, '📚 Book Notes/Book/ch1.md');
+  assert.equal(room.bookLayouts[pdfBook.key].manualLayout.rightItems[0].page, 14);
+
+  // Later: open ch2.md and scroll PDF to page 30
+  await layout.openNoteOrCanvasInLeftPane('📚 Book Notes/Book/ch2.md');
+  right.children[0].state.page = 30;
+  await layout.snapshot(room);
+
+  // Re-clicking the book keeps live progress (page 30 + ch2.md)
+  await layout.activateBook(room.id, pdfBook);
+  [left, right] = workspace.rootSplit.children;
+  assert.equal(right.children[0].state.page, 30);
+  assert.equal(left.children[left.currentTab].state.file, '📚 Book Notes/Book/ch2.md');
+
+  // Explicitly restoring the saved book view jumps back to checkpoint (page 14 + ch1.md only)
+  await layout.restoreBookLayout(room.id, pdfBook.key);
+  [left, right] = workspace.rootSplit.children;
+  assert.equal(right.children[0].state.page, 14);
+  assert.deepEqual(left.children.map(l => l.state.file), ['📚 Book Notes/Book/ch1.md']);
+});
+
+test('per-book views preserve Normal freeform pane trees across book switches and manual restore', async () => {
+  const { layout, workspace, classrooms, files } = fixture();
+  const room = classrooms[0];
+  const ziplineSite = { id: 'zipline', title: 'Streaming', url: 'https://www.zipline.ai/blog/streaming' };
+  room.websites.push(ziplineSite);
+  files.set('📚 Book Notes/Zipline/z.md', { path: '📚 Book Notes/Zipline/z.md', basename: 'z', stat: { mtime: 10 } });
+  files.set('📚 Book Notes/Book/b.md', { path: '📚 Book Notes/Book/b.md', basename: 'b', stat: { mtime: 20 } });
+  const bookA = { key: 'web:https://www.zipline.ai/blog/streaming', url: ziplineSite.url, value: ziplineSite, files: [files.get('📚 Book Notes/Zipline/z.md')], extras: [] };
+  const bookB = { key: 'pdf:Book.pdf', pdf: 'Book.pdf', value: 'Book.pdf', files: [files.get('📚 Book Notes/Book/b.md')], extras: [] };
+
+  await layout.activateClassroom(room.id);
+  await layout.activateBook(room.id, bookB);
+  await layout.toggleLayout('normal');
+  const first = layout.rootLeaves()[0];
+  const extra = workspace.createLeafBySplit(first, 'vertical');
+  await extra.openFile(files.get('Notes/Ideas.md'));
+  first.parent.setDimension(33);
+  extra.parent.setDimension(67);
+  await layout.saveBookLayout(room.id, bookB.key);
+  assert.equal(room.bookLayouts[bookB.key].manualLayout.mode, 'normal');
+  assert.ok(room.bookLayouts[bookB.key].manualLayout.tree);
+
+  // Switch to Book A (split mode) and then back to Book B (restores Book B's Normal mode tree)
+  await layout.activateBook(room.id, bookA);
+  assert.equal(room.savedLayout.mode, 'split');
+  await layout.activateBook(room.id, bookB);
+  assert.equal(room.savedLayout.mode, 'normal');
+  assert.deepEqual(layout.rootLeaves().map(l => l.state.file || l.type), ['📚 Book Notes/Book/b.md', 'Notes/Ideas.md', 'Book.pdf']);
+});

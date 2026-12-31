@@ -127,17 +127,119 @@ class LayoutManager {
         throw new Error('Open a note, canvas, website or PDF before saving a layout.');
       }
       const previous = room.manualLayout;
+      const prevBook = room.activeBookKey ? structuredClone(room.bookLayouts?.[room.activeBookKey]) : undefined;
       const stamped = { ...layout, updatedAt: Date.now() };
       room.manualLayout = structuredClone(stamped);
+      if (room.activeBookKey) {
+        const entry = (room.bookLayouts ||= {})[room.activeBookKey] ||= {};
+        entry.manualLayout = structuredClone(stamped);
+        entry.savedLayout = structuredClone(stamped);
+        if (stamped.mode === 'normal') entry.normalLayout = structuredClone(stamped);
+        if (stamped.activeLeftFile) entry.pinnedNote = stamped.activeLeftFile;
+      }
       try {
         await this.plugin.store.save();
       } catch (error) {
         room.manualLayout = previous;
+        if (room.activeBookKey) {
+          if (prevBook) room.bookLayouts[room.activeBookKey] = prevBook;
+          else delete room.bookLayouts?.[room.activeBookKey];
+        }
         throw error;
       }
       this.plugin.explorer?.refresh(true);
       this.plugin.logActivity?.('Saved layout for ' + room.name);
     });
+  }
+
+  saveBookLayout(classroomId, bookKey = this.activeClassroom()?.activeBookKey) {
+    return this.enqueue(async () => {
+      const room = this.activeClassroom();
+      if (!room || room.id !== classroomId || !bookKey) throw new Error('Select a book before saving its view.');
+      const layout = await this.captureClassroomLayout(room);
+      if (this.activeClassroom() !== room) throw new Error('Classroom changed. Please save again.');
+      if (!layout.leftFiles.length && !layout.rightItems.length) {
+        throw new Error('Open a note, canvas, website or PDF before saving a view.');
+      }
+      const stamped = { ...layout, updatedAt: Date.now() };
+      const prevBook = structuredClone(room.bookLayouts?.[bookKey]);
+      const prevActive = room.activeBookKey;
+      const entry = (room.bookLayouts ||= {})[bookKey] ||= {};
+      entry.manualLayout = structuredClone(stamped);
+      entry.savedLayout = structuredClone(stamped);
+      if (stamped.mode === 'normal') entry.normalLayout = structuredClone(stamped);
+      if (stamped.activeLeftFile) entry.pinnedNote = stamped.activeLeftFile;
+      room.activeBookKey = bookKey;
+      try {
+        await this.plugin.store.save();
+      } catch (error) {
+        if (prevBook) room.bookLayouts[bookKey] = prevBook;
+        else delete room.bookLayouts[bookKey];
+        room.activeBookKey = prevActive;
+        throw error;
+      }
+      this.plugin.explorer?.refresh(true);
+      this.plugin.logActivity?.('Saved book view for ' + bookKey);
+    });
+  }
+
+  restoreBookLayout(classroomId, bookKey = this.activeClassroom()?.activeBookKey) {
+    return this.enqueue(async () => {
+      const room = this.activeClassroom();
+      const entry = room?.bookLayouts?.[bookKey];
+      if (!room || room.id !== classroomId || !entry?.manualLayout) {
+        throw new Error('No saved view for this book.');
+      }
+      await this.snapshot(room);
+      if (this.activeClassroom() !== room) throw new Error('Classroom changed. Please try again.');
+      room.activeBookKey = bookKey;
+      await this.applyClassroomLayout(room, { manual: true, bookKey, bookManual: true });
+      await this.snapshot(room);
+      await this.plugin.store.save();
+      this.plugin.explorer?.refresh(true);
+      this.plugin.logActivity?.('Restored saved book view for ' + bookKey);
+    });
+  }
+
+  pinNoteToBook(classroomId, book, notePath) {
+    return this.enqueue(async () => {
+      const room = this.activeClassroom();
+      const bookKey = typeof book === 'string' ? book : book?.key;
+      if (!room || room.id !== classroomId || !bookKey || !isLeftFile(notePath)) return;
+      const file = this.plugin.app.vault.getAbstractFileByPath(notePath);
+      if (!file) throw new Error('Note is no longer available.');
+      const entry = (room.bookLayouts ||= {})[bookKey] ||= {};
+      entry.pinnedNote = notePath;
+      if (room.activeBookKey === bookKey && (this.group('left') || this.group('right'))) {
+        await this.openRouted('left', leaf => leftPath(leaf) === notePath, leaf => openStudyFile(leaf, file));
+        await this.snapshot(room);
+        await this.plugin.store.save();
+        this.plugin.explorer?.refresh(true);
+        return;
+      }
+      await this._activateBookInQueue(room, book);
+    });
+  }
+
+  activateBook(classroomId, book, options = {}) {
+    return this.enqueue(async () => {
+      const room = this.activeClassroom();
+      if (!room || room.id !== classroomId || !book) return;
+      await this._activateBookInQueue(room, book, options);
+    });
+  }
+
+  async _activateBookInQueue(room, book, options = {}) {
+    clearTimeout(this.saveTimer);
+    await this.snapshot(room);
+    if (this.activeClassroom() !== room) return;
+    const bookKey = typeof book === 'string' ? book : book.key;
+    room.activeBookKey = bookKey;
+    await this.applyClassroomLayout(room, { ...options, book, bookKey });
+    if (this.plugin.unloading) return;
+    await this.snapshot(room);
+    await this.plugin.store.save();
+    this.plugin.explorer?.refresh(true);
   }
 
   restoreLayout(classroomId) {
@@ -163,8 +265,9 @@ class LayoutManager {
       if (room !== this.activeClassroom()) return;
       const saved = room.savedLayout;
       const next = mode || (saved.mode === 'full' ? 'split' : 'full');
-      if (next === 'normal' && room.normalLayout?.tree) {
-        await this.applyClassroomLayout(room, { normal: true });
+      const bookNormal = room.activeBookKey && room.bookLayouts?.[room.activeBookKey]?.normalLayout?.tree;
+      if (next === 'normal' && (bookNormal || room.normalLayout?.tree)) {
+        await this.applyClassroomLayout(room, { normal: true, ...(bookNormal && { bookKey: room.activeBookKey }) });
       } else {
         room.savedLayout = { ...saved, mode: next };
         this.arrange(room, true);
@@ -274,6 +377,15 @@ class LayoutManager {
     }
     if (captured.mode === 'normal' && (layoutChanged || !classroom.normalLayout)) {
       classroom.normalLayout = structuredClone(classroom.savedLayout);
+    }
+    if (classroom.activeBookKey && classroom.savedLayout) {
+      const bookEntry = (classroom.bookLayouts ||= {})[classroom.activeBookKey] ||= {};
+      if (layoutChanged || !bookEntry.savedLayout) {
+        bookEntry.savedLayout = structuredClone(classroom.savedLayout);
+      }
+      if (captured.mode === 'normal' && (layoutChanged || !bookEntry.normalLayout)) {
+        bookEntry.normalLayout = structuredClone(classroom.savedLayout);
+      }
     }
     return layoutChanged || restChanged;
   }
@@ -481,21 +593,99 @@ class LayoutManager {
     };
   }
 
+  defaultBookLayout(original, bookOrKey, bookEntry) {
+    const classroom = activeMaterials(original);
+    const { sourceInfo } = require('./book-notes');
+    let book = typeof bookOrKey === 'object' ? bookOrKey : null;
+    const bookKey = typeof bookOrKey === 'string' ? bookOrKey : book?.key;
+    if (!book && bookKey) {
+      if (bookKey.startsWith('pdf:')) {
+        const pdf = bookKey.slice(4);
+        if (classroom.pdfPaths?.includes(pdf)) book = { key: bookKey, pdf, value: pdf, files: [], extras: [] };
+      } else {
+        const site = (classroom.websites || []).find(s => {
+          try { return sourceInfo(s).key === bookKey; } catch { return false; }
+        });
+        if (site) book = { key: bookKey, url: site.url, value: site, files: [], extras: [] };
+      }
+    }
+    const rightItems = [];
+    if (book?.pdf && !excluded(original, book.pdf)) {
+      rightItems.push({ ...original.pdfStates?.[book.pdf], kind: 'pdf', file: book.pdf });
+    } else if ((book?.value || book?.url) && !excluded(original, book.value || book)) {
+      rightItems.push({ ...(book.value || book), kind: 'web' });
+    }
+    for (const extra of book?.extras || []) {
+      if (excluded(original, extra.value)) continue;
+      if (extra.pdf) rightItems.push({ ...original.pdfStates?.[extra.value], kind: 'pdf', file: extra.value });
+      else rightItems.push({ ...extra.value, kind: 'web' });
+    }
+    const leftFiles = [];
+    const vault = this.plugin.app.vault;
+    const addLeft = path => {
+      if (path && isLeftFile(path) && !excluded(original, path) && vault.getAbstractFileByPath(path) && !leftFiles.includes(path)) {
+        leftFiles.push(path);
+      }
+    };
+    if (bookEntry?.pinnedNote) addLeft(bookEntry.pinnedNote);
+    const chapterFiles = book?.files || (book && this.plugin.bookNotes
+      ? this.plugin.bookNotes.chapters(this.plugin.bookNotes.folder(book, original))
+      : []);
+    for (const f of chapterFiles) addLeft(f.path);
+    if (!leftFiles.length) {
+      const folder = book?.folder || (book && this.plugin.bookNotes?.folder(book, original));
+      if (folder && this.plugin.bookNotes) addLeft(this.plugin.bookNotes.indexPath(folder));
+    }
+    if (!leftFiles.length && bookKey) {
+      for (const link of original.topicLinks || []) {
+        if (link.book === bookKey) addLeft(link.topic);
+      }
+    }
+    if (!leftFiles.length) {
+      const currentNote = leftPath(this.getActiveLeftMarkdownLeaf() || {});
+      if (currentNote) addLeft(currentNote);
+    }
+    let activeLeftFile = bookEntry?.pinnedNote && leftFiles.includes(bookEntry.pinnedNote)
+      ? bookEntry.pinnedNote
+      : null;
+    if (!activeLeftFile && leftFiles.length) {
+      activeLeftFile = leftFiles.reduce((latest, path) => {
+        const file = vault.getAbstractFileByPath(path);
+        const prev = latest && vault.getAbstractFileByPath(latest);
+        return !prev || (file?.stat?.mtime ?? 0) >= (prev?.stat?.mtime ?? 0) ? path : latest;
+      }, null);
+    }
+    return {
+      mode: original.savedLayout?.mode === 'full' ? 'full' : 'split',
+      leftWidth: original.savedLayout?.leftWidth || 50,
+      leftFiles,
+      activeLeftFile: activeLeftFile ?? leftFiles[0] ?? null,
+      rightItems,
+      activeRightIndex: 0,
+    };
+  }
+
   async applyClassroomLayout(classroom, options = { reset: false }) {
-    const normal = options.normal || (!options.manual && classroom.savedLayout?.mode === 'normal' &&
-      classroom.normalLayout?.updatedAt > classroom.savedLayout.updatedAt);
-    const previous = normal ? classroom.normalLayout : options.manual ? classroom.manualLayout : classroom.savedLayout;
+    const bookKey = options.bookKey;
+    const bookEntry = bookKey ? (classroom.bookLayouts?.[bookKey] ||
+      (options.book?.originKey && classroom.bookLayouts?.[options.book.originKey])) : null;
+    const sourceTarget = bookKey ? bookEntry : classroom;
+    const normal = options.normal || (!options.manual && sourceTarget?.savedLayout?.mode === 'normal' &&
+      sourceTarget?.normalLayout?.updatedAt > sourceTarget.savedLayout.updatedAt);
+    const previous = normal ? sourceTarget?.normalLayout : options.manual ? sourceTarget?.manualLayout : sourceTarget?.savedLayout;
     const leftFiles = (previous?.leftFiles || []).filter(path => !excluded(classroom, path));
     const rightItems = (previous?.rightItems || []).filter(item =>
       !excluded(classroom, item.kind === 'pdf' ? item.file : item));
     const selected = previous?.rightItems?.[previous.activeRightIndex];
     const saved = !options.reset && (options.manual || leftFiles.length || rightItems.length)
       ? { ...previous, leftFiles, rightItems, activeRightIndex: Math.max(0, rightItems.indexOf(selected)) }
-      : this.defaultLayout(classroom);
+      : bookKey
+        ? this.defaultBookLayout(classroom, options.book || bookKey, bookEntry)
+        : this.defaultLayout(classroom);
     const validLeftPaths = [...new Set(saved.leftFiles ?? [])].filter(path =>
       isLeftFile(path) && Boolean(this.plugin.app.vault.getAbstractFileByPath(path)));
     const validRightTargets = (saved.rightItems ?? [])
-      .map((item, index) => [index, this.resolveReaderItem(classroom, item)])
+      .map((item, index) => [index, this.resolveReaderItem(classroom, item, options)])
       .filter(([, target]) => this.validReaderItem(target));
 
     if (!validLeftPaths.length && !validRightTargets.length) {
@@ -548,7 +738,7 @@ class LayoutManager {
     const openedRight = new Map();
     try {
       if (saved.mode === 'normal' && saved.tree) {
-        finishNormal = await require('./normal-layout').restoreTree(this, classroom, previous);
+        finishNormal = await require('./normal-layout').restoreTree(this, classroom, previous, options);
       }
       if (!finishNormal) {
         if (validLeftPaths.length) {
@@ -612,7 +802,7 @@ class LayoutManager {
       this.arrange(classroom);
       return;
     }
-    if (options.reset || options.manual) {
+    if (options.reset || options.manual || options.bookKey) {
       classroom.savedLayout = structuredClone({ ...saved, mode: saved.mode || 'split',
         leftWidth: saved.leftWidth || 50, updatedAt: Date.now() });
     }
@@ -639,9 +829,24 @@ class LayoutManager {
     }
   }
 
-  resolveReaderItem(classroom, item) {
-    if (item.kind === 'pdf') return { ...item, ...classroom.pdfStates?.[item.file] };
+  resolveReaderItem(classroom, item, options = {}) {
+    if (item.kind === 'pdf') {
+      if (options.bookManual && Number.isFinite(item.page)) {
+        const zoom = Number.isFinite(item.zoom) ? item.zoom : (classroom.pdfStates?.[item.file]?.zoom ?? 1);
+        (classroom.pdfStates ??= {})[item.file] = { page: item.page, zoom, updatedAt: Date.now() };
+        return { ...classroom.pdfStates[item.file], ...item };
+      }
+      return { ...item, ...classroom.pdfStates?.[item.file] };
+    }
     const pinned = classroom.websites?.find(entry => item.id ? entry.id === item.id : entry.url === item.url);
+    if (options.bookManual && pinned) {
+      Object.assign(pinned, {
+        resumeUrl: item.resumeUrl || item.url,
+        scrollState: item.scrollState ?? null,
+        videoTime: item.videoTime ?? 0,
+      });
+      return { ...pinned, ...item, kind: 'web' };
+    }
     return pinned ? { ...pinned, kind: 'web' } : item;
   }
 

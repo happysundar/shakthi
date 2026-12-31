@@ -8,6 +8,7 @@ const classroomDefaults = {
   folderPaths: [], notePaths: [], canvasPaths: [], pdfPaths: [], pdfStates: {},
   doneMaterials: [], removedMaterials: [],
   websites: [], dailyGoal: { text: '', targetMinutes: 0, completedDate: null },
+  activeBookKey: null,
   savedLayout: null,
 };
 
@@ -19,6 +20,7 @@ function normalizeClassroom(classroom) {
   }
   result.dailyGoal = { ...classroomDefaults.dailyGoal, ...result.dailyGoal };
   result.archived = Boolean(result.archived);
+  result.activeBookKey = typeof result.activeBookKey === 'string' ? result.activeBookKey : null;
   result.pdfStates ||= {};
   for (const site of result.websites) normalizeBookmark(site);
   return result;
@@ -108,6 +110,24 @@ function mergeClassroom(local, remote) {
     } else if (l && !r) {
       merged[key] = structuredClone(l);
     }
+  }
+  if (local.bookLayouts || remote.bookLayouts) {
+    const bookLayouts = { ...local.bookLayouts, ...remote.bookLayouts };
+    for (const [bKey, lBook] of Object.entries(local.bookLayouts || {})) {
+      const rBook = remote.bookLayouts?.[bKey];
+      if (!lBook || !rBook) continue;
+      const mergedBook = { ...lBook, ...rBook };
+      for (const layoutKey of ['savedLayout', 'manualLayout', 'normalLayout']) {
+        const lLay = lBook[layoutKey], rLay = rBook[layoutKey];
+        if (lLay && rLay && (lLay.updatedAt || 0) > (rLay.updatedAt || 0)) {
+          mergedBook[layoutKey] = structuredClone(lLay);
+        } else if (lLay && !rLay) {
+          mergedBook[layoutKey] = structuredClone(lLay);
+        }
+      }
+      bookLayouts[bKey] = mergedBook;
+    }
+    merged.bookLayouts = bookLayouts;
   }
   const pdfStates = { ...local.pdfStates, ...remote.pdfStates };
   for (const [file, lState] of Object.entries(local.pdfStates || {})) {
