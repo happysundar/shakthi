@@ -19,11 +19,12 @@ function renderOutline(context) {
   const expanded = !!draft || room.expandedOutlines?.includes(key) || false;
   let button = titleButton;
   const bookmarksOnly = material.pdf && !material.parts && !material.files.length;
-  if (material.pdf) {
-    titleButton.classList.add('sh-pdf-title');
-    titleButton.title = 'Open ' + material.pdf;
+  if (!course) {
+    titleButton.classList.add('sh-book-title-button');
+    titleButton.title = 'Open ' + (material.label || material.title || material.pdf || material.url);
+    if (!material.pdf && !web && !material.files.length) return;
     if (bookmarksOnly && require('./pdf-outline').cachedBookmarks(app.vault, material.pdf)?.length === 0) return;
-    button = wrap.createEl('button', { cls: 'sh-pdf-toggle' });
+    button = wrap.createEl('button', { cls: 'sh-book-toggle' });
     button.setAttribute('aria-label', 'Outline for ' + (material.label || material.title || material.pdf));
     wrap.prepend(button);
   }
@@ -40,7 +41,6 @@ function renderOutline(context) {
     room.expandedOutlines = [...keys];
     explorer.refresh(true);
     await store.save();
-    if (web && keys.has(key) && !roots) await refreshWebBook(explorer, room, material, openBook);
   });
   if (!expanded) return;
   const body = wrap.parentElement.createDiv({ cls: 'sh-book-notes sh-outline' });
@@ -110,10 +110,6 @@ function renderOutline(context) {
     require('./lecture-materials').courseResources(resources, context);
   }
   const entries = outlineFor(material);
-  if (!entries.length) {
-    const open = body.createEl('button', { text: material.parts ? 'Open full PDF' : 'Open book' });
-    open.onclick = () => explorer.run(openBook);
-  }
   let moduleId;
   let group = body;
   for (const item of entries) {
@@ -220,7 +216,7 @@ function renderOutline(context) {
     } else if (!course && (item.url || item.page)) {
       const control = row.dataset.shakthiControl;
       const noteSlotKey = item.url || ('page:' + item.page);
-      library?.decorate?.(material, row, body, { path: noteSlotKey });
+      library?.decorate?.(material, row, body, { path: noteSlotKey }, 'Set as chapter note');
       row.dataset.shakthiControl = control;
       const prevDragOver = row.ondragover;
       const prevDrop = row.ondrop;

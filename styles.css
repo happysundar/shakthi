@@ -201,7 +201,7 @@
 .shakthi-classroom-panel > button .sh-arrow { margin-left: auto; }
 .shakthi-classroom-panel > button:last-child { margin-bottom: 12px; }
 .shakthi-classroom-panel .sh-list,
-.shakthi-classroom-panel .shakthi-study-bar {
+.shakthi-classroom-panel .shakthi-touch-history {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -243,24 +243,44 @@
   border-color: var(--accent);
 }
 .shakthi-classroom-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.shakthi-study-bar {
-  display: grid;
-  grid-template-columns: auto minmax(0,1fr) auto auto;
-  align-items: center;
-  gap: 7px;
+.shakthi-touch-history {
   padding: 10px;
   font-size: 12px;
 }
-.shakthi-study-bar input[type=text] {
-  width: 100%; min-width: 0; border: 0; box-shadow: none; padding: 0;
-  font: 700 12px var(--font-interface); color: var(--ink); background: none;
+.sh-touch-header {
+  margin-bottom: 8px;
+  font: 700 12px var(--font-interface);
+  color: var(--ink);
 }
-.shakthi-study-bar input[type=checkbox] { margin: 0; }
-.shakthi-study-bar .shakthi-study-dot { grid-column: 3; grid-row: 1; }
-.shakthi-study-bar .shakthi-study-badge { grid-column: 4; grid-row: 1; }
-.shakthi-study-bar progress { grid-column: 1 / -1; width: 100%; height: 6px; appearance: none; }
-.shakthi-study-bar progress::-webkit-progress-bar { background: var(--line); border-radius: 6px; }
-.shakthi-study-bar progress::-webkit-progress-value { background: var(--accent); border-radius: 6px; }
+.sh-touch-list { display: flex; flex-direction: column; gap: 2px; }
+.sh-touch-empty { color: var(--muted); line-height: 1.45; }
+.sh-touch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 6px;
+  margin: 0 -6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: 500 12px var(--font-interface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.sh-touch-row:disabled { opacity: 0.55; cursor: default; }
+.sh-touch-row:not(:disabled):hover { background: var(--wash); color: var(--accent); }
+.sh-touch-row span:last-child { min-width: 0; flex: 1; }
+.shakthi-touch-history .sh-section-label {
+  display: block;
+  margin: 6px 0 2px;
+  font: 600 10.5px var(--font-interface);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.shakthi-touch-history .sh-section-label:first-child { margin-top: 0; }
 .shakthi-browser-toolbar { display: flex; flex-wrap: wrap; gap: 6px; }
 .shakthi-browser-toolbar button:not([hidden]), .shakthi-login-drawer button {
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--sh-edge,var(--background-modifier-border-hover));
@@ -457,6 +477,15 @@
   justify-content: flex-start; width: 100%; gap: 10px;
   padding: 7px 9px; border: 0; border-radius: 5px; min-height: 32px;
   font-size: 13px; font-weight: 500;
+}
+.shakthi-classroom-panel .sh-tools > button.sh-font-menu-action {
+  justify-content: flex-start;
+  text-align: left;
+}
+.shakthi-classroom-panel .sh-tools > button.sh-font-menu-action > span:last-child {
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 .shakthi-classroom-panel .sh-tools > div:first-child {
   border-bottom: 1px solid var(--line); margin-bottom: 4px; padding-bottom: 4px;
@@ -791,7 +820,7 @@ body[data-shakthi-size] .mod-root :is(.markdown-preview-view,.markdown-source-vi
 .shakthi-classroom-panel .sh-list details.sh-drop-only-group {
   display: none;
 }
-.shakthi-classroom-panel.sh-dragging .sh-list details.sh-drop-only-group {
+.shakthi-classroom-panel.sh-dragging .sh-list details.sh-drop-only-group:has(> summary[data-drop-hint]) {
   display: block;
 }
 .shakthi-classroom-panel .sh-drop-tray[hidden] {
@@ -813,10 +842,56 @@ body[data-shakthi-size] .mod-root :is(.markdown-preview-view,.markdown-source-vi
   padding: 5px 8px;
   font-size: 12px;
 }
-.shakthi-classroom-panel [data-link-hint]::after {
-  content: attr(data-link-hint); position: absolute; inset: 2px;
-  display: grid; place-items: center; pointer-events: none;
-  color: var(--accent); background: var(--panel); font-weight: 700;
+.shakthi-classroom-panel .sh-drop-tip {
+  flex-basis: 100%;
+  color: var(--text-muted);
+}
+.shakthi-classroom-panel .sh-drop-tray > button.sh-drop-target {
+  padding-inline-end: 58px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  height: auto;
+}
+.shakthi-classroom-panel .sh-drop-tray > [data-shakthi-control="drop-new-room"] {
+  padding-inline-end: 92px;
+}
+.shakthi-classroom-panel.sh-dragging .sh-list :is(.sh-material,summary,.sh-chapter):not([data-drop-hint]),
+.shakthi-classroom-panel.sh-dragging .sh-drop-target:not([data-drop-hint]) {
+  opacity: .5;
+}
+.shakthi-classroom-panel.sh-dragging [data-drop-hint] {
+  position: relative;
+}
+.shakthi-classroom-panel .sh-material[data-drop-hint] > :is(.sh-book-details, .sh-more),
+.shakthi-classroom-panel .sh-switch[data-drop-hint] > .sh-arrow {
+  visibility: hidden;
+}
+.shakthi-classroom-panel [data-drop-hint]::after {
+  content: attr(data-drop-hint);
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border: 1px solid light-dark(#8db2e7, #6896cb);
+  border-radius: 100px;
+  background: light-dark(#edf5ff, #193653);
+  color: light-dark(#174e9e, #cae4ff);
+  font: 700 11px/15px var(--font-interface, sans-serif);
+}
+.shakthi-classroom-panel [data-drop-hint][data-link-hint]::after {
+  color: white;
+  background: #205bb8;
+  border-color: #6391d7;
+}
+.shakthi-classroom-panel .sh-shortcuts [data-drop-hint]::after {
+  top: 100%;
+  transform: none;
+  z-index: 4;
 }
 .shakthi-classroom-panel .sh-list :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .shakthi-classroom-panel .sh-library-book > .sh-row :is(small,.shakthi-btn-icon) { display: none; }
@@ -1582,17 +1657,17 @@ body[data-shakthi-size] .mod-root :is(.markdown-preview-view,.markdown-source-vi
   width: 16px;
   height: 16px;
 }
-.shakthi-classroom-panel .sh-library-book button.sh-pdf-toggle {
+.shakthi-classroom-panel .sh-library-book button.sh-book-toggle {
   flex: none;
   width: 28px;
   min-height: 32px;
   padding: 0;
 }
-.shakthi-classroom-panel .sh-pdf-toggle .sh-outline-arrow { display: flex; }
-.shakthi-classroom-panel .sh-list .sh-library-book.sh-outline-head > button.sh-row.sh-pdf-title {
+.shakthi-classroom-panel .sh-book-toggle .sh-outline-arrow { display: flex; }
+.shakthi-classroom-panel .sh-list .sh-library-book.sh-outline-head > button.sh-row.sh-book-title-button {
   color: var(--accent);
 }
-.shakthi-classroom-panel .sh-list .sh-library-book.sh-outline-head > button.sh-pdf-title:first-child {
+.shakthi-classroom-panel .sh-list .sh-library-book.sh-outline-head > button.sh-book-title-button:first-child {
   padding-left: 36px;
 }
 .shakthi-classroom-panel .sh-library-book.sh-outline-head .sh-outline-label {
@@ -1864,3 +1939,23 @@ body[data-shakthi-size] .mod-root :is(.markdown-preview-view,.markdown-source-vi
 .sh-resource-line input[type=checkbox] { flex: none; margin: 0; }
 .sh-lecture-materials small { color: var(--muted); font-size: 11px; }
 .sh-lecture-materials :is(button,input):focus-visible { outline: 2px solid var(--accent); }
+
+.sh-preferences {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.sh-preferences .setting-item-control {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.sh-preferences :is(textarea, input, select) { max-width: 100%; }
+.sh-preferences button { border: 1px solid var(--background-modifier-border); }
+@container (max-width: 540px) {
+  .sh-preferences .setting-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .sh-preferences .setting-item-control { justify-content: flex-start; }
+  .sh-preferences textarea { width: 100%; }
+}

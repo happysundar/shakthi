@@ -34,8 +34,19 @@ test('a classroom links a folder and supplements without changing other classroo
     const lib = library();
     const el = { dataset: {} };
     lib.target(el, lib.books[0]);
-    explorer.libraryDrag = { room, item };
-    el.ondrop({ preventDefault() {}, stopPropagation() {} });
+    const source = {};
+    lib.drag(source, item);
+    const dataTransfer = { setData() {} };
+    const event = { dataTransfer, preventDefault() {}, stopPropagation() {} };
+    source.ondragstart(event);
+    const expected = item.kind === 'folder' ? 'Link chapter folder' : 'Add as resource';
+    assert.equal(el.shDropHint(false), expected);
+    el.ondragover(event);
+    assert.equal(el.dataset.linkHint, expected);
+    assert.equal(dataTransfer.dropEffect, 'link');
+    assert.equal(dataTransfer.effectAllowed, 'all');
+    el.ondrop(event);
+    source.ondragend();
     return pending;
   }
   await drop({ kind: 'folder', path: 'Existing' });

@@ -47,6 +47,10 @@ function recordMaterial(entry, item, now, edited = false) {
   return record;
 }
 
+function touchItems(entry) {
+  return Object.values(entry?.materials || {}).sort((a, b) => b.last - a.last);
+}
+
 function monthSummary(tracker, roomId, month, today) {
   const first = dayAt(month + '-01');
   const last = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
@@ -60,7 +64,7 @@ function monthSummary(tracker, roomId, month, today) {
     const week = Math.floor((offset + i) / 7);
     weeks[week] = (weeks[week] || 0) + seconds;
     const entry = tracker.plugin.store.data.studyStats?.[key]?.[roomId];
-    const items = Object.values(entry?.materials || {}).sort((a, b) => b.last - a.last);
+    const items = touchItems(entry);
     days.push({ key, seconds, items, entry });
     total += seconds;
     if (seconds) count++;
@@ -75,4 +79,4 @@ function monthSummary(tracker, roomId, month, today) {
   return { days, offset, total, count, weeks, streak };
 }
 
-module.exports = { localDateKey, dayAt, fileMaterial, webMaterial, recordMaterial, monthSummary };
+module.exports = { localDateKey, dayAt, fileMaterial, webMaterial, recordMaterial, touchItems, monthSummary };

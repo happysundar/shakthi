@@ -10,6 +10,7 @@ function fontOptions(explorer, room) {
   const root = modal.contentEl;
   let font = available.includes(room.noteFont) ? room.noteFont : '';
   let size = room.noteSize || 18;
+  let saved = false;
   const preview = root.createDiv({ cls: 'sh-font-preview' });
   preview.createSpan({ text: 'Decision making' }).style.textDecoration = 'underline';
   preview.append(' · Too much context can hide the signal in the noise.');
@@ -18,6 +19,7 @@ function fontOptions(explorer, room) {
     preview.style.fontFamily = font ? JSON.stringify(font) + ', var(--font-text)' : 'var(--font-text)';
     preview.style.fontSize = size + 'px';
     for (const button of grid.children) button.setAttribute('aria-pressed', String(button.value === font));
+    plugin.paper?.applyClassroomSurface({ ...room, noteFont: font, noteSize: size });
   };
   for (const name of ['', ...available]) {
     const label = name || 'Vault font';
@@ -70,10 +72,14 @@ function fontOptions(explorer, room) {
       if (!current) return modal.close();
       Object.assign(current, { noteFont, noteSize });
       await plugin.store.save();
+      saved = true;
       plugin.refreshClassroomUi();
       modal.close();
     });
   }
+  modal.onClose = () => {
+    if (!saved) plugin.paper?.applyClassroomSurface(plugin.getActiveClassroom?.() || room);
+  };
   modal.open();
 }
 

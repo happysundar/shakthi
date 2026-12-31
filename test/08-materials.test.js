@@ -91,3 +91,16 @@ test('deep move of a book carries chapterDirs, supplements, pdfChapters, webOutl
   assert.deepEqual(a.pdfPaths, [suppPdf, 'Full.pdf', 'Part1.pdf']);
   assert.equal(b.pdfChapters, undefined);
 });
+
+test('unpin allows chapter discovery, survives reload and supports undo', () => {
+  const path = 'Book/Chapter 6.md';
+  const room = normalizeClassroom({ folderPaths: ['Book'], notePaths: [path, 'Other.md'] });
+  const change = editMaterial(room, 'notePaths', path, 'unpin');
+  const saved = normalizeClassroom(JSON.parse(JSON.stringify(room)));
+  assert.deepEqual(activeMaterials(saved).notePaths, ['Other.md']);
+  assert.equal(excluded(saved, path), false);
+  change.undo();
+  assert.deepEqual(room.notePaths, [path, 'Other.md']);
+  editMaterial(room, 'notePaths', path, 'remove');
+  assert.equal(excluded(room, path), true);
+});

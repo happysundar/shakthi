@@ -1,8 +1,8 @@
-const { renderCalendar } = require('./calendar');
+const { renderCalendar, renderPanelTouchHistory, paintTouchHistory } = require('./calendar');
 const { browserFor, labels } = require('./browser');
 const { ROOT, sourceInfo, filename } = require('./book-notes');
 const { renderBookBranch } = require('./book-branch');
-const { fields, isDone, activeMaterials, editMaterial, excluded } = require('./materials');
+const { hasMaterial, fields, isDone, activeMaterials, editMaterial, excluded } = require('./materials');
 const { Menu, Notice, Modal, Setting, setIcon, FuzzySuggestModal } = require('obsidian');
 const { normalizeClassroom } = require('./store');
 const { classroomStyle, readClipboardCover, TONES, TONE_LABELS, ICON_CHOICES } = require('./classroom-style');
@@ -231,27 +231,6 @@ class ExplorerManager {
     }
     shortcut('new', 'plus', 'New classroom', () => this.promptNewClassroom());
     const newBtn = shortcuts.querySelector('[data-shakthi-control="new"]');
-    if (newBtn) {
-      newBtn.ondragover = event => {
-        if (!this.libraryDrag?.item?.field) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (event.dataTransfer) event.dataTransfer.dropEffect = event.altKey ? 'copy' : 'move';
-        newBtn.dataset.linkHint = 'New';
-      };
-      newBtn.ondragleave = () => { delete newBtn.dataset.linkHint; };
-      newBtn.ondrop = event => {
-        delete newBtn.dataset.linkHint;
-        const drag = this.libraryDrag;
-        if (!drag?.item?.field) return;
-        event.preventDefault();
-        event.stopPropagation();
-        this.libraryDrag = null;
-        panel.classList?.remove('sh-dragging');
-        const op = event.altKey ? 'copy' : 'move';
-        this.run(() => this.createClassroomFromMaterial(drag.room, drag.item.field, drag.item.value, op, drag.item.title));
-      };
-    }
     const appControls = shortcuts.createDiv({ cls: 'sh-app-controls' });
     const tools = shortcut('tools', 'settings', 'Preferences', null, appControls);
     this.renderTools(panel, tools, classroom, action);
@@ -376,29 +355,6 @@ class ExplorerManager {
     }
     picker.createSpan({ cls: 'sh-class-name', text: classroom.name });
     picker.onclick = () => this.run(() => this.showClassrooms());
-    picker.ondragover = event => {
-      if (!this.libraryDrag?.item?.field) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = event.altKey ? 'copy' : 'move';
-      picker.dataset.linkHint = event.altKey ? 'Copy to classroom…' : 'Move to classroom…';
-      if (tray) tray.hidden = false;
-    };
-    picker.ondragleave = event => {
-      if (event?.relatedTarget && picker.contains?.(event.relatedTarget)) return;
-      delete picker.dataset.linkHint;
-    };
-    picker.ondrop = event => {
-      delete picker.dataset.linkHint;
-      const drag = this.libraryDrag;
-      if (!drag?.item?.field) return;
-      event.preventDefault();
-      event.stopPropagation();
-      this.libraryDrag = null;
-      panel.classList?.remove('sh-dragging');
-      const op = event.altKey ? 'copy' : 'move';
-      this.run(() => this.createClassroomFromMaterial(drag.room, drag.item.field, drag.item.value, op, drag.item.title));
-    };
     picker.oncontextmenu = event => this.openClassroomMenu(event, classroom, activeRooms, picker.ownerDocument);
     picker.onpaste = event => {
       event.preventDefault();
@@ -409,14 +365,20 @@ class ExplorerManager {
     const tray = panel.createDiv({ cls: 'sh-drop-tray' });
     tray.hidden = true;
     const bindTrayTarget = (btn, targetRoom) => {
+      const describe = option => {
+        const item = this.libraryDrag?.item;
+        if (!item?.field || (targetRoom && hasMaterial(targetRoom, item.field, item.value))) return;
+        const verb = option ? 'Copy' : 'Move';
+        return targetRoom ? verb : verb + ' to new';
+      };
+      btn.shDropHint = describe;
       btn.ondragover = event => {
-        if (!this.libraryDrag?.item?.field) return;
+        const label = describe(event.altKey);
+        if (!label) return;
         event.preventDefault();
         event.stopPropagation();
         if (event.dataTransfer) event.dataTransfer.dropEffect = event.altKey ? 'copy' : 'move';
-        btn.dataset.linkHint = targetRoom
-          ? (event.altKey ? 'Copy to ' : 'Move to ') + targetRoom.name
-          : (event.altKey ? 'Copy to new classroom' : 'Create new classroom');
+        btn.dataset.linkHint = label;
       };
       btn.ondragleave = event => {
         if (event?.relatedTarget && btn.contains?.(event.relatedTarget)) return;
@@ -425,7 +387,7 @@ class ExplorerManager {
       btn.ondrop = event => {
         delete btn.dataset.linkHint;
         const drag = this.libraryDrag;
-        if (!drag?.item?.field) return;
+        if (!describe(event.altKey)) return;
         event.preventDefault();
         event.stopPropagation();
         this.libraryDrag = null;
@@ -436,6 +398,9 @@ class ExplorerManager {
         else this.run(() => this.createClassroomFromMaterial(drag.room, drag.item.field, drag.item.value, op, drag.item.title));
       };
     };
+    if (newBtn) bindTrayTarget(newBtn, null);
+    bindTrayTarget(picker, null);
+    tray.createEl('small', { cls: 'sh-drop-tip' });
     const newTrayBtn = action(tray, 'drop-new-room', 'plus', 'New classroom', null);
     newTrayBtn.classList.add('sh-drop-target');
     bindTrayTarget(newTrayBtn, null);
@@ -459,7 +424,7 @@ class ExplorerManager {
       panel.createDiv({ text: 'Right-click a file or folder below to add it to this classroom.' });
     } else {
       this.renderLibrary(panel, classroom, action, show);
-      tracker.renderStudyBar(panel, classroom);
+      renderPanelTouchHistory(panel, this, classroom);
     }
     const controls = [...panel.querySelectorAll('[data-shakthi-control]')];
     if (focusKey) (controls.find(el => el.dataset.shakthiControl === focusKey) ??
@@ -504,6 +469,10 @@ class ExplorerManager {
       this.peekAllFiles = this.page === 'vault';
       this.refresh(true);
     });
+    const { sections, openPreferences } = require('./settings');
+    for (const section of sections) {
+      item('preferences-' + section.key, section.icon, section.title + '…', () => openPreferences(this.plugin, section));
+    }
     if (!classroom) return logs();
     const restore = item('restore-layout', 'history', 'Restore saved layout', async () => {
       await layout.restoreLayout(classroom.id);
@@ -512,8 +481,9 @@ class ExplorerManager {
     restore.disabled = !classroom.manualLayout;
     if (restore.disabled) restore.title = 'Save a layout first.';
     item('reset', 'columns-2', 'Reset split layout', () => layout.activateClassroom(classroom.id, { reset: true }));
-    item('font', 'type', 'Note font · ' + (classroom.noteFont || 'Vault'), () =>
+    const fontButton = item('font', 'type', 'Note font · ' + (classroom.noteFont || 'Vault'), () =>
       require('./study-options').fontOptions(this, classroom));
+    fontButton.classList.add('sh-font-menu-action');
     logs();
   }
 
@@ -644,6 +614,9 @@ class ExplorerManager {
         const add = (label, icon, handler) => menu.addItem(item =>
           item.setTitle(label).setIcon(icon).onClick(handler));
         if (!completed) library.actions(add, item);
+        if (!completed && item?.kind === 'topic' && library.topicPaths.includes(value)) {
+          add('Unpin from Topic notes', 'pin-off', () => apply('unpin'));
+        }
         if (book && classroom.hiddenOutlineEntries?.[book.key]?.length)
           add('Show hidden entries', 'eye', () => this.run(() =>
             require('./outline-tree').setHidden(this, classroom, book.key, [])));
@@ -860,7 +833,7 @@ class ExplorerManager {
       try { await store.save(); }
       catch (error) { change.undo(); throw error; }
       const message = { done: 'Moved to Done', restore: 'Restored to classroom',
-        remove: 'Removed from classroom', move: 'Moved to ' + target?.name,
+        unpin: 'Unpinned from Topic notes', remove: 'Removed from classroom', move: 'Moved to ' + target?.name,
         copy: 'Copied to ' + target?.name }[op];
       this.lastEdit = { ...change, message };
       if (op === 'restore') this.closedGroups = new Set(['Done']);
@@ -902,11 +875,16 @@ class ExplorerManager {
   }
 
   refreshActivity() {
-    if (this.page !== 'activity' || this.plugin.unloading) return;
+    if (this.plugin.unloading) return;
     const room = this.plugin.getActiveClassroom();
     for (const { panel } of this.views.values()) {
+      if (room) {
+        const touch = panel.querySelector('.shakthi-touch-history');
+        if (touch) paintTouchHistory(touch, this, room);
+      }
+      if (this.page !== 'activity' || !room) continue;
       const root = panel.querySelector('.sh-calendar');
-      if (root && room) renderCalendar(root, this, room);
+      if (root) renderCalendar(root, this, room);
     }
   }
 
@@ -945,7 +923,7 @@ class ExplorerManager {
         paperOverlayOnReader: sourceRoom.paperOverlayOnReader ?? true,
         noteFont: sourceRoom.noteFont,
         noteSize: sourceRoom.noteSize,
-        dailyGoal: { text: '', targetMinutes: sourceRoom.dailyGoal?.targetMinutes || 45, completedDate: null },
+        dailyGoal: { text: '', targetMinutes: 0, completedDate: null },
       });
       if (value?.course) {
         newRoom.icon = 'graduation-cap';
@@ -1133,16 +1111,13 @@ class ExplorerManager {
         const { contentEl } = this;
         contentEl.createEl('h3', { text: 'New classroom' });
         let name = '';
-        let goal = '';
         new Setting(contentEl).setName('Classroom name').addText(t => t.setPlaceholder('Topic or book title').onChange(v => { name = v.trim(); }));
-        new Setting(contentEl).setName('Daily study goal (optional)').addText(t => t.setPlaceholder('Watch Lecture 2 and summarize').onChange(v => { goal = v.trim(); }));
         new Setting(contentEl).addButton(b => b.setButtonText('Create classroom').setCta().onClick(async () => {
           if (!name) return new Notice('Enter a classroom name.');
           const id = randomUUID();
           const classroom = normalizeClassroom({
             id, name,
             paperPreset: 'none',
-            dailyGoal: { text: goal, targetMinutes: 45, completedDate: null },
           });
           plugin.store.data.classrooms.push(classroom);
           await plugin.store.save();

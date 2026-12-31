@@ -1,5 +1,5 @@
 const { setIcon, Notice } = require('obsidian');
-const { localDateKey, dayAt, monthSummary } = require('./history');
+const { localDateKey, dayAt, monthSummary, touchItems } = require('./history');
 
 function duration(seconds) {
   if (!seconds) return '0m';
@@ -8,8 +8,59 @@ function duration(seconds) {
   return [h && h + 'h', m && m + 'm'].filter(Boolean).join(' ');
 }
 
+function materialButton(parent, explorer, room, item) {
+  const { app, layout } = explorer.plugin;
+  const site = item.siteId && room.websites.find(s => s.id === item.siteId);
+  const canOpen = site || (item.path && app.vault.getAbstractFileByPath(item.path));
+  const open = async () => {
+    if (site) return layout.openWebsiteOrPdfInRightPane({ ...site, kind: 'web' });
+    if (!app.vault.getAbstractFileByPath(item.path)) return new Notice('File unavailable');
+    if (item.kind === 'pdf') return layout.openWebsiteOrPdfInRightPane({ kind: 'pdf', file: item.path, ...room.pdfStates[item.path] });
+    if (item.kind === 'file') return app.workspace.openLinkText(item.path, '', 'tab');
+    return layout.openNoteOrCanvasInLeftPane(item.path);
+  };
+  const line = parent.createEl('button', { cls: 'sh-touch-row', attr: { type: 'button' } });
+  line.disabled = !canOpen;
+  line.title = site ? 'Resume at latest reading position' : item.path || item.title;
+  line.onclick = () => explorer.run(open);
+  setIcon(line.createSpan({ cls: 'shakthi-btn-icon' }), item.edited ? 'notebook-pen' : item.kind === 'web' ? 'globe' : 'file-text');
+  line.createSpan({ text: item.title });
+  return line;
+}
+
+function appendMaterialSections(parent, explorer, room, items) {
+  const notes = items.filter(item => item.edited);
+  const reading = items.filter(item => !item.edited);
+  for (const [title, section] of [['Notes edited', notes], ['Materials viewed', reading]]) {
+    if (!section.length) continue;
+    parent.createEl('small', { cls: 'sh-section-label', text: title });
+    for (const item of section) materialButton(parent, explorer, room, item);
+  }
+}
+
+function paintTouchHistory(root, explorer, room, dateKey = localDateKey(new Date())) {
+  const { tracker } = explorer.plugin;
+  root.replaceChildren();
+  const header = root.createDiv({ cls: 'sh-touch-header' });
+  header.createEl('strong', { text: dateKey === localDateKey(new Date()) ? 'Touched today' : 'Touched this day' });
+  const entry = tracker.plugin.store.data.studyStats?.[dateKey]?.[room.id];
+  const items = touchItems(entry);
+  const list = root.createDiv({ cls: 'sh-touch-list' });
+  if (!items.length) {
+    list.createEl('small', { cls: 'sh-touch-empty', text: 'Open a note, book, or video to build today’s list.' });
+    return;
+  }
+  appendMaterialSections(list, explorer, room, items);
+}
+
+function renderPanelTouchHistory(containerEl, explorer, room) {
+  let root = containerEl.querySelector('.shakthi-touch-history');
+  if (!root) root = containerEl.createDiv({ cls: 'shakthi-touch-history' });
+  paintTouchHistory(root, explorer, room);
+}
+
 function renderCalendar(root, explorer, room) {
-  const { tracker, app, layout } = explorer.plugin;
+  const { tracker } = explorer.plugin;
   const today = localDateKey(new Date());
   const key = explorer.selectedDate || today;
   const month = key.slice(0, 7);
@@ -74,34 +125,7 @@ function renderCalendar(root, explorer, room) {
         require('./study-options').editTime(explorer, room, key));
     }
     if (day.entry?.correction) details.createEl('small', { text: 'Adjusted total' });
-    const goal = day.key === today ? room.dailyGoal : day.entry?.goal;
-    const target = goal?.targetMinutes ?? goal?.target;
-    if (goal?.text || target) {
-      const done = goal.complete ?? (goal.completedDate === day.key);
-      details.createEl('small', { text: [done ? 'Goal completed' : 'Goal', target && target + 'm', goal.text].filter(Boolean).join(' · ') });
-    }
-    const notes = day.items.filter(item => item.edited);
-    const reading = day.items.filter(item => !item.edited);
-    for (const [title, items] of [['Notes edited', notes], ['Materials viewed', reading]]) {
-      if (!items.length) continue;
-      details.createEl('small', { cls: 'sh-section-label', text: title });
-      for (const item of items) {
-        const site = item.siteId && room.websites.find(s => s.id === item.siteId);
-        const canOpen = site || (item.path && app.vault.getAbstractFileByPath(item.path));
-        const open = async () => {
-          if (site) return layout.openWebsiteOrPdfInRightPane({ ...site, kind: 'web' });
-          if (!app.vault.getAbstractFileByPath(item.path)) return new Notice('File unavailable');
-          if (item.kind === 'pdf') return layout.openWebsiteOrPdfInRightPane({ kind: 'pdf', file: item.path, ...room.pdfStates[item.path] });
-          if (item.kind === 'file') return app.workspace.openLinkText(item.path, '', 'tab');
-          return layout.openNoteOrCanvasInLeftPane(item.path);
-        };
-        const line = button(details, title + item.title, item.title, null, open);
-        line.disabled = !canOpen;
-        line.title = site ? 'Resume at latest reading position' : item.path || item.title;
-        setIcon(line.createSpan(), item.edited ? 'notebook-pen' : item.kind === 'web' ? 'globe' : 'file-text');
-        line.createSpan({ text: item.title });
-      }
-    }
+    appendMaterialSections(details, explorer, room, day.items);
     if (!day.items.length) details.createEl('small', { text: day.seconds ? 'No material titles recorded.' : 'No study activity recorded.' });
   };
   for (const [i, day] of data.days.entries()) {
@@ -129,16 +153,10 @@ function renderCalendar(root, explorer, room) {
   const trend = root.createEl('details', { cls: 'sh-trend' });
   trend.createEl('summary', { text: 'Weekly study time' });
   trend.open = !!showWeeks;
-  const weeklyGoal = (room.dailyGoal?.targetMinutes || 0) * 60 * 7;
-  const ceiling = Math.max(weeklyGoal, ...data.weeks, 3600);
+  const ceiling = Math.max(...data.weeks, 3600);
   const chart = trend.createDiv({ cls: 'sh-week-chart' });
   const values = chart.createDiv({ cls: 'sh-week-vals' });
   const plot = chart.createDiv({ cls: 'sh-week-plot' });
-  if (weeklyGoal > 0) {
-    const goalLine = plot.createDiv({ cls: 'sh-goal-line' });
-    goalLine.style.bottom = ((weeklyGoal / ceiling) * 100).toFixed(1) + '%';
-    goalLine.createSpan({ text: 'Goal ' + duration(weeklyGoal) });
-  }
   const bars = plot.createDiv({ cls: 'sh-week-bars' });
   const labels = chart.createDiv({ cls: 'sh-week-labels' });
   const monthShort = format(key, { month: 'short' });
@@ -156,7 +174,6 @@ function renderCalendar(root, explorer, room) {
       `${monthShort} ${range}`,
       isFuture ? 'Upcoming' : duration(seconds),
       !isFuture && activeDays ? `${activeDays} ${activeDays === 1 ? 'day' : 'days'}` : '',
-      !isFuture && weeklyGoal > 0 ? `${Math.round((seconds / weeklyGoal) * 100)}% of weekly goal` : '',
     ].filter(Boolean);
 
     const val = values.createSpan({ cls: 'sh-week-val', text: isFuture ? '–' : seconds ? duration(seconds) : '' });
@@ -167,8 +184,6 @@ function renderCalendar(root, explorer, room) {
     const track = col.createDiv({ cls: 'sh-week-track' });
     const fill = track.createDiv({ cls: 'sh-week-fill' });
     fill.style.height = pct.toFixed(1) + '%';
-    if (weeklyGoal > 0 && seconds >= weeklyGoal) fill.dataset.met = 'true';
-
     const lbl = labels.createSpan({ text: range });
     lbl.dataset.state = state;
   });
@@ -188,4 +203,4 @@ function renderCalendar(root, explorer, room) {
   if (focus) controls.get(focus)?.focus({ preventScroll: true });
 }
 
-module.exports = { renderCalendar };
+module.exports = { renderCalendar, renderPanelTouchHistory, paintTouchHistory };

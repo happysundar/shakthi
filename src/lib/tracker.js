@@ -5,7 +5,7 @@ const ACTIVITY_EVENTS = ['keydown', 'mousedown', 'wheel', 'touchstart'];
 const IDLE_MS = 180_000;
 const SYNC_SECONDS = 60;
 
-const { localDateKey, fileMaterial, webMaterial, recordMaterial } = require('./history');
+const { localDateKey, fileMaterial, webMaterial, recordMaterial, touchItems } = require('./history');
 
 function count(value) {
   return Number.isFinite(value) && value > 0 ? value : 0;
@@ -102,7 +102,6 @@ class StudyTracker {
     this.plugin = plugin;
     this.lastActivityAt = Date.now();
     this.sessionId = randomUUID();
-    this.bars = new Set();
     this.dirtyDates = new Set();
     this.accruedSeconds = 0;
     this.pendingSync = Promise.resolve();
@@ -134,7 +133,6 @@ class StudyTracker {
       this.activityRoot?.removeEventListener(event, this.recordActivity, true);
     }
     this.plugin.app.workspace.offref(this.leafEvent);
-    this.bars.clear();
     if (this.dirtyDates.size) this.flush();
   }
 
@@ -219,11 +217,6 @@ class StudyTracker {
     const block = blocks[this.block.id] ||= { start: now, seconds: 0 };
     block.seconds++;
     block.end = now;
-    const goal = room.dailyGoal;
-    if (goal && (entry.goal?.text !== goal.text || entry.goal?.target !== goal.targetMinutes ||
-        entry.goal?.complete !== (goal.completedDate === this.dateKey))) {
-      entry.goal = { text: goal.text, target: goal.targetMinutes, complete: goal.completedDate === this.dateKey };
-    }
     const active = this.plugin.app.workspace.activeLeaf?.view;
     const manager = this.plugin.webviewManager;
     const playing = [...(manager?.views || []), ...(manager?.native?.values() || [])]
@@ -264,118 +257,10 @@ class StudyTracker {
       this.block = null;
     }
     if (exited || newDay || this.accruedSeconds >= SYNC_SECONDS) this.flush();
-    for (const bar of this.bars) {
-      if (bar.element.isConnected === false) this.bars.delete(bar);
-      else this.updateBar(bar, dateKey, studying);
-    }
   }
 
   flush() {
     this.syncToDailyNote().catch(error => console.error('[Shakthi] Could not sync study log', error));
-  }
-
-  renderStudyBar(containerEl, classroom) {
-    const element = containerEl.createDiv({ cls: 'shakthi-study-bar' });
-    const dot = element.createSpan({ cls: 'shakthi-study-dot' });
-    dot.style.display = 'inline-block';
-    dot.style.width = dot.style.height = '0.5em';
-    dot.style.borderRadius = '50%';
-    const badge = element.createSpan({ cls: 'shakthi-study-badge' });
-    const checkbox = element.createEl('input', { type: 'checkbox', attr: { 'aria-label': 'Complete today’s study goal' } });
-    const input = element.createEl('input', { type: 'text', attr: { 'aria-label': 'Daily study goal', placeholder: 'Daily study goal' } });
-    checkbox.dataset.shakthiControl = 'study-complete';
-    input.dataset.shakthiControl = 'study-goal';
-    const progress = element.createEl('progress', { attr: { 'aria-label': 'Daily study time' } });
-    const bar = { element, dot, badge, progress, checkbox, input, classroomId: classroom.id };
-    const editGoal = (key, value) => {
-      const current = this.plugin.store.getClassroom(classroom.id);
-      if (!current) return;
-      current.dailyGoal ||= { text: '', targetMinutes: 0, completedDate: null };
-      current.dailyGoal[key] = value;
-      const today = localDateKey(new Date());
-      const goal = current.dailyGoal;
-      this.dayEntry(today, current).goal = { text: goal.text, target: goal.targetMinutes, complete: goal.completedDate === today };
-      this.flush();
-    };
-    checkbox.onchange = () => editGoal('completedDate', checkbox.checked ? localDateKey(new Date()) : null);
-    input.onchange = () => editGoal('text', input.value);
-    badge.title = 'Click or right-click to set daily target minutes';
-    badge.style.cursor = 'pointer';
-    const promptTarget = event => {
-      event?.preventDefault?.();
-      event?.stopPropagation?.();
-      this.promptTargetMinutes(classroom, element.ownerDocument);
-    };
-    badge.onclick = promptTarget;
-    badge.oncontextmenu = promptTarget;
-    this.bars.add(bar);
-    this.updateBar(bar, localDateKey(new Date()), this.isStudying());
-    return element;
-  }
-
-  promptTargetMinutes(classroom, doc = globalThis.document) {
-    const current = this.plugin.store.getClassroom(classroom.id);
-    if (!current) return;
-    let Modal;
-    try { ({ Modal } = require('obsidian')); } catch {}
-    const saveTarget = val => {
-      const minutes = Math.max(0, Math.min(1440, Math.floor(Number(val)) || 0));
-      current.dailyGoal ||= { text: '', targetMinutes: 0, completedDate: null };
-      current.dailyGoal.targetMinutes = minutes;
-      const today = localDateKey(new Date());
-      const goal = current.dailyGoal;
-      this.dayEntry(today, current).goal = { text: goal.text, target: goal.targetMinutes, complete: goal.completedDate === today };
-      for (const bar of this.bars) {
-        if (bar.classroomId === current.id) this.updateBar(bar, today, this.isStudying());
-      }
-      this.flush();
-    };
-    if (typeof Modal === 'function' && this.plugin.app) {
-      const modal = new Modal(this.plugin.app);
-      modal.setTitle('Daily study target (minutes)');
-      const form = modal.contentEl.createEl('form');
-      const input = form.createEl('input', {
-        attr: { type: 'number', min: '0', max: '1440', value: String(current.dailyGoal?.targetMinutes ?? 45), 'aria-label': 'Daily target minutes' },
-      });
-      input.style.cssText = 'width:100%;margin-bottom:12px';
-      const actions = form.createDiv({ cls: 'modal-button-container' });
-      actions.createEl('button', { text: 'Cancel', attr: { type: 'button' } }).onclick = () => modal.close();
-      actions.createEl('button', { text: 'Save', cls: 'mod-cta', attr: { type: 'submit' } });
-      form.onsubmit = event => {
-        event.preventDefault();
-        saveTarget(input.value);
-        modal.close();
-      };
-      modal.open();
-      input.focus();
-      input.select();
-      return;
-    }
-    const promptFn = doc?.defaultView?.prompt ?? globalThis.prompt;
-    if (promptFn) {
-      const ans = promptFn('Daily study target in minutes:', String(current.dailyGoal?.targetMinutes ?? 45));
-      if (ans !== null) saveTarget(ans);
-    }
-  }
-
-  updateBar(bar, dateKey, studying) {
-    const { element, dot, badge, checkbox, input, classroomId } = bar;
-    const goal = this.plugin.store.getClassroom(classroomId)?.dailyGoal;
-    const active = this.plugin.getActiveClassroom()?.id === classroomId;
-    dot.classList.toggle('is-studying', active && studying);
-    dot.classList.toggle('is-idle', active && !studying);
-    const color = studying ? 'var(--color-green, green)' : 'var(--color-yellow, gold)';
-    dot.style.backgroundColor = active ? color : '';
-    dot.setAttribute('aria-label', active ? studying ? 'Studying' : 'Idle' : 'Inactive');
-    const seconds = this.getSeconds(dateKey, classroomId);
-    const target = count(goal?.targetMinutes);
-    bar.progress.hidden = !target;
-    bar.progress.max = target * 60 || 1;
-    bar.progress.value = seconds;
-    const label = Math.floor(seconds / 60) + (target ? ' / ' + target : '') + ' min';
-    if (badge.textContent !== label) badge.textContent = label;
-    checkbox.checked = goal?.completedDate === dateKey;
-    if (element.ownerDocument.activeElement !== input) input.value = goal?.text ?? '';
   }
 
   syncToDailyNote() {
@@ -411,14 +296,14 @@ class StudyTracker {
           }
           const rows = [];
           for (const classroom of classrooms.values()) {
+            const entry = day[classroom.id];
             const seconds = this.getSeconds(dateKey, classroom.id);
-            const goal = classroom.dailyGoal;
-            const completed = goal?.completedDate === dateKey;
-            if (!seconds && !completed && (dateKey !== today || !(goal?.text || goal?.targetMinutes))) continue;
-            const target = goal?.targetMinutes ? ' / ' + goal.targetMinutes + 'm' : '';
-            rows.push('- [' + (completed ? 'x' : ' ') + '] ' + markdownText(classroom.name)
-              + ' — ' + Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's' + target
-              + (goal?.text ? ' — ' + markdownText(goal.text) : ''));
+            const items = touchItems(entry);
+            if (!seconds && !items.length) continue;
+            const touched = items.length
+              ? items.map(item => markdownText(item.title)).join('; ')
+              : 'No titles recorded';
+            rows.push('- **' + markdownText(classroom.name) + '** — ' + touched);
           }
           await updateDailyNote(vault, path, rows);
         }

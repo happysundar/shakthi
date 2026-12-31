@@ -68,7 +68,7 @@ function verifyActivity(render) {
   HTMLElement.prototype.createSpan = function(opts) { return this.createEl('span', opts); };
   HTMLElement.prototype.addClass = function(name) { this.classList.add(name); };
   const explorer = {
-    plugin: { tracker: { renderStudyBar() {} } }, renderTools() {},
+    plugin: { tracker: {}, explorer: { refreshActivity() {} } }, renderTools() {},
     renderLibrary(root) { root.createDiv({ cls: 'sh-list' }); },
     refresh() { render.call(this, panel, { name: 'Reading' }); },
     run(fn) { fn(); },
@@ -113,6 +113,7 @@ test('rendered book controls fit the sidebar and Activity opens only from the to
     <button class="sh-more">...</button></div></div></div>
     <script>${renderBookBranch};
     function prependIcon(el, icon) { el.dataset.icon = icon; } function setIcon() {} function renderCalendar(el) { el.textContent = 'December'; }
+    function renderPanelTouchHistory(root) { root.createDiv({ cls: 'shakthi-touch-history' }); }
     function classroomStyle() { return { icon: 'book-open', tone: 'book', cover: null }; }
     try { (${verify})(); (${verifyActivity})(({${render}}).render) } catch (e) {document.body.dataset.result=e.message}</script>`);
   const output = execFileSync(chrome, ['--headless', '--no-first-run', '--disable-background-networking',

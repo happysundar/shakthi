@@ -102,7 +102,7 @@ function installNoteMode(plugin) {
             },
           });
           const iconSlot = tocButton.createSpan({ cls: 'sh-toc-btn-icon', attr: { 'aria-hidden': 'true' } });
-          setIcon?.(iconSlot, 'network');
+          setIcon?.(iconSlot, 'route');
           if (!iconSlot.firstChild) setIcon?.(iconSlot, 'list-tree');
           tocButton.createSpan({ cls: 'sh-toc-btn-label', text: 'Contents' });
           const more = actions.querySelector?.('.view-action[aria-label="More options"]');

@@ -1,4 +1,4 @@
-const { PluginSettingTab, Setting, SecretComponent, Notice } = require('obsidian');
+const { PluginSettingTab, Modal, Setting, SecretComponent, Notice } = require('obsidian');
 const { normalizeClassroom } = require('./store');
 const { browserFor, domainOf, labels } = require('./browser');
 
@@ -18,14 +18,51 @@ class ShakthiSettingTab extends PluginSettingTab {
   }
 
   display() {
+    new Preferences(this.plugin, this.containerEl).display();
+  }
+}
+
+const sections = [
+  { key: 'classrooms', title: 'Classrooms', icon: 'library' },
+  { key: 'browser', title: 'Browser preferences', icon: 'globe' },
+  { key: 'logins', title: 'Site logins', icon: 'key-round' },
+];
+
+function openPreferences(plugin, section) {
+  const modal = new Modal(plugin.app);
+  modal.setTitle(section.title);
+  modal.contentEl.addClass('sh-preferences');
+  modal.onOpen = () => new Preferences(plugin, modal.contentEl, section).display();
+  modal.open();
+}
+
+class Preferences {
+  constructor(plugin, containerEl, section) {
+    this.plugin = plugin;
+    this.app = plugin.app;
+    this.containerEl = containerEl;
+    this.section = section;
+  }
+
+  display() {
     this.containerEl.empty();
-    const data = this.plugin.store.data;
-    new Setting(this.containerEl).setName('Classrooms').setHeading().addButton(button =>
+    for (const section of this.section ? [this.section] : sections) {
+      const heading = new Setting(this.containerEl).setHeading();
+      if (!this.section) heading.setName(section.title);
+      this[section.key](this.plugin.store.data, heading);
+    }
+  }
+
+  classrooms(data, heading) {
+    heading.addButton(button =>
       button.setButtonText('Add classroom').onClick(() => this.change(() => {
         data.classrooms.push(normalizeClassroom({ id: crypto.randomUUID(), name: 'New classroom' }));
       }, true)));
     data.classrooms.forEach((classroom, index) => this.renderClassroom(classroom, index));
-    new Setting(this.containerEl).setName('Browser preferences').setHeading();
+  }
+
+  browser(data, heading) {
+    if (this.section) heading.settingEl.remove();
     const prefs = data.browserPreferences ||= {};
     const domains = new Set(['oreilly.com', 'coursera.org', 'manning.com', ...Object.keys(prefs)]);
     for (const room of data.classrooms) {
@@ -40,7 +77,10 @@ class ShakthiSettingTab extends PluginSettingTab {
           else prefs[domain] = value;
         })));
     }
-    new Setting(this.containerEl).setName('Site logins').setHeading().addButton(button =>
+  }
+
+  logins(data, heading) {
+    heading.addButton(button =>
       button.setButtonText('Add site login').onClick(() => this.change(() => {
         data.siteLogins.push({
           id: crypto.randomUUID(), name: 'New site login', domain: '', loginUrl: '',
@@ -84,6 +124,7 @@ class ShakthiSettingTab extends PluginSettingTab {
 
   renderClassroom(classroom, index) {
     const { group, label } = this.group(classroom.name);
+    if (this.section && classroom.id === this.plugin.store.data.activeClassroomId) group.open = true;
     const { store } = this.plugin;
     const classrooms = store.data.classrooms;
     new Setting(group).setName('Classroom order').addButton(button => button.setButtonText('Move up')
@@ -115,14 +156,6 @@ class ShakthiSettingTab extends PluginSettingTab {
       });
     }
     this.plugin.renderPaperSelector(group, classroom);
-    this.text(group, 'Daily goal', classroom.dailyGoal.text, value => {
-      classroom.dailyGoal.text = value;
-      return this.plugin.tracker.syncToDailyNote();
-    });
-    this.text(group, 'Daily goal in minutes', classroom.dailyGoal.targetMinutes, value => {
-      classroom.dailyGoal.targetMinutes = Math.max(0, Math.floor(Number(value)) || 0);
-      return this.plugin.tracker.syncToDailyNote();
-    }, 'number');
     new Setting(group).setName('Websites').setHeading();
     const websites = group.createDiv();
     const renderWebsites = () => {
@@ -185,4 +218,4 @@ class ShakthiSettingTab extends PluginSettingTab {
   }
 }
 
-module.exports = { ShakthiSettingTab };
+module.exports = { ShakthiSettingTab, sections, openPreferences };

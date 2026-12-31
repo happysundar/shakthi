@@ -1,8 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const zlib = require('node:zlib');
+const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
-const { elapsed, runCapture } = require('../src/lib/screen-capture');
+const { elapsed, runCapture, ensureRecorder } = require('../src/lib/screen-capture');
 
 function fixture() {
   const child = new EventEmitter();
@@ -61,4 +66,30 @@ test('cancel, missing helper, permission denial and source closure remain distin
   d.child.emit('close', 0);
   assert.match(d.results[0].warning, /Source closed/);
   assert.equal(d.results[0].error, '');
+});
+
+test('ensureRecorder extracts bundled recorder and companion assets when missing or outdated', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shakthi-rec-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = path.join(dir, 'recorder');
+  const binary = Buffer.from('#!/bin/sh\necho 2\n');
+  const sha256 = crypto.createHash('sha256').update(binary).digest('hex');
+  const compress = buf => zlib.brotliCompressSync(buf).toString('base64');
+  const bundle = {
+    sha256,
+    files: {
+      recorder: compress(binary),
+      'icons/mic.svg': compress(Buffer.from('<svg/>')),
+      'theme/PlusJakartaSans-Latin.woff2': compress(Buffer.from('font-bytes')),
+    },
+  };
+  assert.equal(ensureRecorder(target, () => bundle), true);
+  assert.deepEqual(fs.readFileSync(target), binary);
+  assert.equal(fs.statSync(target).mode & 0o111, 0o111);
+  assert.equal(fs.readFileSync(path.join(dir, 'icons/mic.svg'), 'utf8'), '<svg/>');
+  assert.equal(fs.readFileSync(path.join(dir, 'theme/PlusJakartaSans-Latin.woff2'), 'utf8'), 'font-bytes');
+
+  fs.writeFileSync(target, 'stale');
+  assert.equal(ensureRecorder(target, () => bundle), true);
+  assert.deepEqual(fs.readFileSync(target), binary);
 });

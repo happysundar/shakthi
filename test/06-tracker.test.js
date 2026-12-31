@@ -100,18 +100,18 @@ test('syncs after 60 accrued seconds, on classroom exit, and across local midnig
   assert.equal(saved.length, 0);
   t.mock.timers.tick(1000);
   await tracker.pendingSync;
-  assert.match(files.get('daily/' + day + '.md'), /Learning — 1m 0s/);
+  assert.match(files.get('daily/' + day + '.md'), /\*\*Learning\*\* — No titles recorded/);
   t.mock.timers.tick(1000);
   t.mock.timers.setTime(+new Date(2026, 11, 21));
   tracker.tick();
   await tracker.pendingSync;
-  assert.match(files.get('daily/' + day + '.md'), /Learning — 1m 1s/);
+  assert.match(files.get('daily/' + day + '.md'), /\*\*Learning\*\* — No titles recorded/);
   assert.equal(tracker.getTodaySeconds('learning'), 1);
   plugin.store.data.activeClassroomId = 'ai-ml';
   tracker.tick();
   await tracker.pendingSync;
-  assert.match(files.get('daily/2026-12-21.md'), /Learning — 0m 1s/);
-  assert.match(files.get('daily/2026-12-21.md'), /AI \/ ML — 0m 1s/);
+  assert.match(files.get('daily/2026-12-21.md'), /\*\*Learning\*\* — No titles recorded/);
+  assert.match(files.get('daily/2026-12-21.md'), /\*\*AI \/ ML\*\* — No titles recorded/);
 });
 
 test('merges independent session counters through ShakthiStore without duplicating shared history', async t => {
@@ -133,55 +133,15 @@ test('merges independent session counters through ShakthiStore without duplicati
   assert.equal(Object.values(saved.at(-1).studyStats[day].learning.sessions).length, 2);
 });
 
-function makeElement(ownerDocument = {}) {
-  const children = [];
-  const classes = new Set();
-  const makeChild = (tag, options) => {
-    const child = makeElement(ownerDocument);
-    Object.assign(child, { tag, options });
-    children.push(child);
-    return child;
-  };
-  return {
-    children, classes, ownerDocument, dataset: {}, style: {}, attrs: {},
-    classList: { toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name) },
-    createDiv: options => makeChild('div', options),
-    createSpan: options => makeChild('span', options),
-    createEl: makeChild,
-    setAttribute(name, value) { this.attrs[name] = value; },
-  };
-}
-
-test('renders live status and minutes and persists goal edits using the current classroom', async t => {
+test('syncs touched material titles into the daily study log', async t => {
   const { tracker, plugin, files } = setup(t);
   const classroom = plugin.getActiveClassroom();
-  classroom.dailyGoal.targetMinutes = 15;
-  plugin.store.data.studyStats = { [day]: { learning: { seconds: 59 } } };
-  const bar = tracker.renderStudyBar(makeElement(), classroom);
-  const [dot, badge, checkbox, input] = bar.children;
-  assert.equal(badge.textContent, '0 / 15 min');
-  assert.ok(dot.classes.has('is-studying'));
+  classroom.folderPaths = ['Books'];
+  const view = { file: { path: 'Books/Chapter 2.md' } };
+  plugin.app.workspace.activeLeaf = { view };
   tracker.tick();
-  assert.equal(badge.textContent, '1 / 15 min');
-  t.mock.timers.setTime(+morning + 180_000);
-  tracker.tick();
-  assert.ok(dot.classes.has('is-idle'));
-  assert.equal(dot.classes.has('is-studying'), false);
-
-  plugin.store.mergeExternalData({ classrooms: [classroom] });
-  assert.notEqual(plugin.getActiveClassroom(), classroom);
-  input.value = 'Read *Chapter 2*\nThen annotate';
-  input.onchange();
-  checkbox.checked = true;
-  checkbox.onchange();
-  await tracker.pendingSync;
-  assert.equal(plugin.getActiveClassroom().dailyGoal.completedDate, day);
-  assert.match(files.get('daily/' + day + '.md'), /- \[x\] Learning — 1m 0s \/ 15m — Read \\\*Chapter 2\\\* Then annotate/);
-  checkbox.checked = false;
-  checkbox.onchange();
-  await tracker.pendingSync;
-  assert.equal(plugin.getActiveClassroom().dailyGoal.completedDate, null);
-  assert.match(files.get('daily/' + day + '.md'), /- \[ \] Learning/);
+  await tracker.syncToDailyNote();
+  assert.match(files.get('daily/' + day + '.md'), /\*\*Learning\*\* — Chapter 2/);
 });
 
 test('honors the configured daily note folder and date format', async t => {
@@ -221,7 +181,7 @@ test('a failed note write can be retried without counting study time twice', asy
   vault.create = create;
   await tracker.syncToDailyNote();
   assert.equal(tracker.getTodaySeconds('learning'), 1);
-  assert.match(files.get('daily/' + day + '.md'), /Learning — 0m 1s/);
+  assert.match(files.get('daily/' + day + '.md'), /\*\*Learning\*\* — No titles recorded/);
 });
 
 test('replaces only the study section and ignores headings in frontmatter and code fences', () => {
@@ -287,7 +247,7 @@ test('corrected time survives stale sync and counts new seconds after reset', as
   t.mock.timers.tick(5000);
   await tracker.correctTime(day, 'learning', 120);
   const old = structuredClone(plugin.store.data);
-  assert.match(files.get('daily/' + day + '.md'), /2m 0s/);
+  assert.match(files.get('daily/' + day + '.md'), /\*\*Learning\*\* — No titles recorded/);
   await tracker.correctTime(day, 'learning', 0);
   plugin.store.mergeExternalData(old);
   assert.equal(tracker.getTodaySeconds('learning'), 0);
@@ -296,7 +256,7 @@ test('corrected time survives stale sync and counts new seconds after reset', as
   const past = '2026-12-19';
   plugin.store.data.studyStats[past] = { learning: 500 };
   await tracker.correctTime(past, 'learning', 60);
-  assert.match(files.get('daily/' + past + '.md'), /1m 0s/);
+  assert.match(files.get('daily/' + past + '.md'), /\*\*Learning\*\* — No titles recorded/);
   await tracker.correctTime(past, 'learning', 0);
-  assert.doesNotMatch(files.get('daily/' + past + '.md'), /1m 0s/);
+  assert.doesNotMatch(files.get('daily/' + past + '.md'), /\*\*Learning\*\*/);
 });

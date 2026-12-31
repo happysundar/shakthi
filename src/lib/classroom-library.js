@@ -1,3 +1,4 @@
+const { showHints } = require('./drop-hints');
 const { sourceInfo } = require('./book-notes');
 const { topicDialog } = require('./topics');
 const { excluded, isDone } = require('./materials');
@@ -186,8 +187,10 @@ function libraryFor(explorer, room, active) {
       panelEl?.classList?.add('sh-dragging');
       const tray = panelEl?.querySelector?.('.sh-drop-tray');
       if (tray) tray.hidden = !item.field;
+      showHints(panelEl, el, event);
       event.dataTransfer?.setData('application/x-shakthi-link', room.id);
-      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copyMove';
+      // Book and chapter targets link, while classroom targets move or copy.
+      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'all';
     };
     el.ondragend = () => {
       explorer.libraryDrag = null;
@@ -197,57 +200,54 @@ function libraryFor(explorer, room, active) {
       if (tray) tray.hidden = true;
     };
   }
-  function target(el, book, chapter) {
-    let expandTimer;
-    const clearExpand = () => {
-      if (expandTimer) {
-        clearTimeout(expandTimer);
-        expandTimer = null;
-      }
-    };
+  function target(el, book, chapter, optionLabel) {
     const targetKey = book.course ? 'course:' + book.id : book.key;
     const accept = () => {
       const drag = explorer.libraryDrag;
       if (drag?.room !== room || !drag.item || drag.item.key === targetKey) return false;
       if (drag.item.kind === 'lecture') return Boolean(book.course && !chapter && drag.item.site !== book);
-      if (chapter) return drag.item.kind === 'topic';
+      if (drag.item.kind === 'topic') {
+        return !topics.get(drag.item.path)?.some(ref => ref.book.key === targetKey && ref.file?.path === chapter);
+      }
+      if (chapter) return false;
       if (book.course) {
-        if (drag.item.kind === 'topic') return true;
         if (drag.item.kind === 'folder') return book.course.provider === 'coursera';
         return Boolean(drag.item.key && !drag.item.course);
       }
-      return !drag.item.course;
+      const item = drag.item;
+      if (item.kind === 'folder') return !book.folder;
+      return Boolean(item.key && !item.course && !item.parts && !item.extras?.length &&
+        (!item.folder || !book.folder || item.folder === book.folder) &&
+        room.supplements?.[item.key] !== book.key);
     };
-    el.ondragover = event => {
+    function describe(option) {
+      if (option && optionLabel && explorer.libraryDrag?.room === room &&
+          explorer.libraryDrag.item.kind === 'topic') return optionLabel;
       if (!accept()) return;
+      const { item } = explorer.libraryDrag;
+      if (item.kind === 'lecture') return 'Move lecture';
+      if (chapter) {
+        return book.course ? 'Link to lecture' : 'Link to chapter';
+      }
+      if (item.kind === 'folder') return book.course ? 'Link lecture notes' : 'Link chapter folder';
+      if (item.kind === 'topic') return book.course ? 'Link to course' : 'Link to book';
+      return book.course ? 'Add to course resources' : 'Add as resource';
+    }
+    el.shDropHint = describe;
+    el.ondragover = event => {
+      const label = describe(event.altKey);
+      if (!label) return;
       event.preventDefault();
       event.stopPropagation();
-      const drag = explorer.libraryDrag;
-      if (event.dataTransfer) event.dataTransfer.dropEffect = drag.item.kind === 'lecture' ? 'move' : 'link';
-      el.dataset.linkHint = drag.item.kind === 'lecture'
-        ? 'Move to ' + (book.title || book.label)
-        : book.course
-          ? (chapter ? 'Link to lecture' : drag.item.kind === 'folder' ? 'Link lecture notes' : drag.item.kind === 'topic' ? 'Link to course' : 'Add to course resources')
-          : (chapter ? 'Link to chapter' : 'Link to book');
-      const outlineKey = book.course ? book.id : book.key;
-      if (!chapter && drag.item.kind === 'topic' && !room.expandedOutlines?.includes(outlineKey) && !expandTimer) {
-        expandTimer = setTimeout(() => {
-          expandTimer = null;
-          if (explorer.libraryDrag?.item?.kind === 'topic' && !room.expandedOutlines?.includes(outlineKey)) {
-            room.expandedOutlines = [...new Set([...(room.expandedOutlines || []), outlineKey])];
-            explorer.refresh(true);
-          }
-        }, 380);
-      }
+      if (event.dataTransfer) event.dataTransfer.dropEffect = explorer.libraryDrag.item.kind === 'lecture' ? 'move' : 'link';
+      el.dataset.linkHint = label;
     };
     el.ondragleave = event => {
       if (event?.relatedTarget && el.contains?.(event.relatedTarget)) return;
       delete el.dataset.linkHint;
-      clearExpand();
     };
     el.ondrop = event => {
       delete el.dataset.linkHint;
-      clearExpand();
       if (!accept()) return;
       event.preventDefault();
       event.stopPropagation();
@@ -395,6 +395,7 @@ function libraryFor(explorer, room, active) {
       }
       return null;
     };
+    el.shDropHint = () => accept()?.hint;
     el.ondragover = event => {
       const match = accept();
       if (!match) return;
@@ -499,16 +500,16 @@ function libraryFor(explorer, room, active) {
     el.onclick = () => run(() => layout.openNoteOrCanvasInLeftPane(path));
     return el;
   }
-  function decorate(book, el, panel, file) {
+  function decorate(book, el, panel, file, optionLabel) {
     if (book.course) {
-      target(el, book, file.id);
+      target(el, book, file.id, 'Set as lecture note');
       const lectKey = 'course:' + book.id + ':' + file.id;
       for (const [path, type] of lectureTopics.get(lectKey) || [])
         open(panel, path, path.split('/').pop().slice(0, -3) + ' · ' + type, 'sh-linked-topic');
       return;
     }
     el.dataset.shakthiControl = 'chapter-' + book.key + file.path;
-    target(el, book, file.path);
+    target(el, book, file.path, optionLabel);
     for (const [path, type] of chapters.get(file.path) || [])
       open(panel, path, path.split('/').pop().slice(0, -3) + ' · ' + type, 'sh-linked-topic');
   }

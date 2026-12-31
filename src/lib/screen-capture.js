@@ -1,11 +1,52 @@
 const path = require('node:path');
 const fs = require('node:fs');
+const zlib = require('node:zlib');
 const { remember, recover } = require('./capture-recovery');
 const { spawn, execFile } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 
 const helper = path.join(require('node:os').homedir(), 'Library/Application Support/Shakthi/recorder');
 const slate = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9H22V19Q22 22 19 22H5Q2 22 2 19Z" fill="#00766c"/><path d="M2 9L1 5Q1 4 3 3.7L19 1Q21 .6 21 2.2L22 5.5Z" fill="#00766c"/><path d="M5 4L8 7M11 3L14 6M17 2L20 5" stroke="#ffd265" stroke-width="2.1"/><circle cx="12" cy="15.5" r="4" fill="#ffd265"/></svg>';
+
+function ensureRecorder(target = helper, loadBundle = () => {
+  try { return require('./recorder-bundle'); } catch { return null; }
+}) {
+  const bundle = loadBundle();
+  if (!bundle?.sha256 || !bundle.files?.recorder) return false;
+  const home = path.dirname(target);
+  const assetsOk = Object.keys(bundle.files).every(rel =>
+    fs.existsSync(rel === 'recorder' ? target : path.join(home, rel)));
+  if (assetsOk) {
+    try {
+      const existing = fs.readFileSync(target);
+      if (createHash('sha256').update(existing).digest('hex') === bundle.sha256) {
+        fs.chmodSync(target, 0o755);
+        return true;
+      }
+    } catch {}
+  }
+  fs.mkdirSync(home, { recursive: true });
+  const scratch = fs.mkdtempSync(path.join(home, '.install-'));
+  try {
+    for (const [rel, b64] of Object.entries(bundle.files)) {
+      const data = zlib.brotliDecompressSync(Buffer.from(b64, 'base64'));
+      if (rel === 'recorder') {
+        const tmp = path.join(scratch, 'recorder');
+        fs.writeFileSync(tmp, data, { mode: 0o755 });
+        fs.renameSync(tmp, target);
+      } else {
+        const dest = path.join(home, rel);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        const tmp = path.join(scratch, path.basename(rel));
+        fs.writeFileSync(tmp, data);
+        fs.renameSync(tmp, dest);
+      }
+    }
+    return true;
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
 
 function elapsed(seconds) {
   return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
@@ -63,6 +104,7 @@ function installScreenCapture(plugin, obsidian) {
   async function startup(attempt = 0) {
     if (disposed) return;
     try {
+      ensureRecorder();
       const { stdout } = await require('node:util').promisify(execFile)(helper, ['version'], { timeout: 5000 });
       if (stdout.trim() !== '2') throw Error('Recorder update required.');
       available = true;
@@ -251,4 +293,4 @@ function installScreenCapture(plugin, obsidian) {
     for (const doc of controls.keys()) unmount(doc);
   });
 }
-module.exports = { installScreenCapture, elapsed, runCapture };
+module.exports = { installScreenCapture, elapsed, runCapture, ensureRecorder };

@@ -232,6 +232,10 @@ function editMaterial(room, field, value, operation, destination) {
         }
       }
     }
+  } else if (operation === 'unpin') {
+    if (field !== 'notePaths' || done || !/\.md$/i.test(item)) throw new Error('Choose a pinned topic note.');
+    setProp(room, field, room[field].filter(path => path !== item));
+    if (room.removedMaterials?.includes(key)) mark(room, 'removedMaterials', key, false);
   } else if (operation === 'remove') {
     const source = room[field];
     record(() => source.splice(index, 1), () => source.splice(index, 0, item));
@@ -263,5 +267,5 @@ function editMaterial(room, field, value, operation, destination) {
   };
 }
 
-module.exports = { fields, keyOf, isDone, excluded, activeMaterials, editMaterial };
+module.exports = { hasMaterial, fields, keyOf, isDone, excluded, activeMaterials, editMaterial };
 
