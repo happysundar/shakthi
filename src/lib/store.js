@@ -101,7 +101,7 @@ function mergeClassroom(local, remote) {
   if (!local) return normalizeClassroom(remote);
   if (!remote) return normalizeClassroom(local);
   const merged = normalizeClassroom({ ...local, ...remote });
-  for (const key of ['savedLayout', 'manualLayout']) {
+  for (const key of ['savedLayout', 'manualLayout', 'normalLayout']) {
     const l = local[key], r = remote[key];
     if (l && r && (l.updatedAt || 0) > (r.updatedAt || 0)) {
       merged[key] = structuredClone(l);

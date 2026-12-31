@@ -69,7 +69,8 @@ class LayoutManager {
     const { plugin, workspace } = this;
     plugin.registerEvent(workspace.on('layout-change', () => this.scheduleSave()));
     plugin.registerEvent(workspace.on('active-leaf-change', leaf => {
-      if (leaf?.parent === this.groups.left && getState(leaf).type === 'markdown') this.lastMarkdown = leaf;
+      if (leaf && (leaf.parent === this.groups.left || this.activeClassroom()?.savedLayout?.mode === 'normal') &&
+          getState(leaf).type === 'markdown') this.lastMarkdown = leaf;
       this.scheduleSave();
     }));
     plugin.registerEvent(plugin.app.vault.on('create', file => {
@@ -154,15 +155,20 @@ class LayoutManager {
   }
 
 
-  toggleLayout() {
+  toggleLayout(mode, classroomId) {
     return this.enqueue(async () => {
       const room = this.activeClassroom();
-      if (!room) return;
+      if (!room || (classroomId && room.id !== classroomId) || (mode && mode === room.savedLayout?.mode)) return;
       await this.snapshot(room);
       if (room !== this.activeClassroom()) return;
       const saved = room.savedLayout;
-      saved.mode = saved.mode === 'full' ? 'split' : 'full';
-      this.arrange(room, true);
+      const next = mode || (saved.mode === 'full' ? 'split' : 'full');
+      if (next === 'normal' && room.normalLayout?.tree) {
+        await this.applyClassroomLayout(room, { normal: true });
+      } else {
+        room.savedLayout = { ...saved, mode: next };
+        this.arrange(room, true);
+      }
       await this.snapshot(room);
       await this.plugin.store.save();
       this.plugin.explorer?.refresh(true);
@@ -179,6 +185,16 @@ class LayoutManager {
   }
 
   arrange(room, switching = false) {
+    if (room.savedLayout?.mode === 'normal') {
+      const leaves = this.rootLeaves();
+      for (const role of ['left', 'right']) {
+        const active = this.workspace.activeLeaf;
+        const leaf = leaves.includes(active) && this.isRole(active, role) ? active :
+          leaves.find(tab => this.isRole(tab, role));
+        if (this.groups[role] !== leaf?.parent) this.setGroup(role, leaf?.parent || null);
+      }
+      return;
+    }
     const leaves = this.rootLeaves();
     if (!leaves.length) return;
     const saved = room.savedLayout || {};
@@ -256,6 +272,9 @@ class LayoutManager {
     } else if (!classroom.savedLayout && (captured.leftFiles?.length || captured.rightItems?.length)) {
       classroom.savedLayout = { ...captured, updatedAt: Date.now() };
     }
+    if (captured.mode === 'normal' && (layoutChanged || !classroom.normalLayout)) {
+      classroom.normalLayout = structuredClone(classroom.savedLayout);
+    }
     return layoutChanged || restChanged;
   }
 
@@ -330,6 +349,7 @@ class LayoutManager {
   }
 
   async captureClassroomLayout(classroom) {
+    const normal = classroom.savedLayout?.mode === 'normal';
     const left = [];
     const right = [];
     const leaves = this.rootLeaves();
@@ -346,7 +366,7 @@ class LayoutManager {
         if (site && reader.state.classroomId === classroom.id && !excluded(classroom, site) &&
             (reader.pendingRestore || isSameBookOrCourse(site.url, reader.currentUrl()))) {
           await reader.captureProgress();
-          if (!right.some(row => row.item.id === site.id)) right.push({ leaf, item: webState(site) });
+          if (normal || !right.some(row => row.item.id === site.id)) right.push({ leaf, item: webState(site) });
         }
         continue;
       }
@@ -358,7 +378,7 @@ class LayoutManager {
         left.push({ leaf, path });
       } else if (info.type === VIEW_TYPE_SHAKTHI_WEB) {
         const item = await this.captureWebsite(leaf, info.state, classroom);
-        if (item && (!item.id || !right.some(row => row.item.id === item.id))) right.push({ leaf, item });
+        if (item && (normal || !item.id || !right.some(row => row.item.id === item.id))) right.push({ leaf, item });
       } else if (isPdfFile(filePath(leaf, info.state))) {
         const file = filePath(leaf, info.state);
         const observed = this.plugin.memory?.capturePdfLeafState(leaf);
@@ -386,7 +406,8 @@ class LayoutManager {
       return entries.findIndex(({ leaf }) => leaf === selectedLeaf(group ?? leaf.parent));
     };
     return {
-      mode: full ? 'full' : 'split',
+      mode: normal ? 'normal' : full ? 'full' : 'split',
+      ...(normal ? { tree: require('./normal-layout').captureTree(this.workspace, left, right) } : {}),
       ...(full ? { tabOrder: leaves.flatMap(leaf => {
         const note = left.find(row => row.leaf === leaf);
         if (note) return [{ path: note.path }];
@@ -461,7 +482,9 @@ class LayoutManager {
   }
 
   async applyClassroomLayout(classroom, options = { reset: false }) {
-    const previous = options.manual ? classroom.manualLayout : classroom.savedLayout;
+    const normal = options.normal || (!options.manual && classroom.savedLayout?.mode === 'normal' &&
+      classroom.normalLayout?.updatedAt > classroom.savedLayout.updatedAt);
+    const previous = normal ? classroom.normalLayout : options.manual ? classroom.manualLayout : classroom.savedLayout;
     const leftFiles = (previous?.leftFiles || []).filter(path => !excluded(classroom, path));
     const rightItems = (previous?.rightItems || []).filter(item =>
       !excluded(classroom, item.kind === 'pdf' ? item.file : item));
@@ -476,6 +499,11 @@ class LayoutManager {
       .filter(([, target]) => this.validReaderItem(target));
 
     if (!validLeftPaths.length && !validRightTargets.length) {
+      if (options.normal) {
+        classroom.savedLayout = { ...classroom.savedLayout, mode: 'normal' };
+        this.arrange(classroom);
+        return;
+      }
 
       if (options.manual) throw new Error('None of the saved tabs are available in this classroom.');
       if (options.reset && classroom.savedLayout) {
@@ -494,43 +522,67 @@ class LayoutManager {
     }
 
     const outgoing = this.rootLeaves();
+    // On plugin reload native readers can outlive their Shakthi wrappers.
+    // Only replace a reader in its saved slot, once its replacement opened.
+    const restoredReaders = new Set();
+    if (options.restore && saved.mode === 'normal') {
+      const match = (node, live) => {
+        if (!live?.children) return;
+        node?.children?.forEach((child, index) => match(child, live.children[index]));
+        node?.tabs?.forEach((tab, index) => {
+          const leaf = live.children[index];
+          const item = previous.rightItems?.[tab.reader];
+          if (!leaf || item?.kind !== 'web' || !rightItems.includes(item)) return;
+          const info = getState(leaf);
+          if (info.type === 'webviewer' && info.state?.url &&
+              [item.url, item.resumeUrl].includes(info.state.url)) restoredReaders.add(leaf);
+        });
+      };
+      match(previous.tree, this.workspace.rootSplit);
+    }
     const activeBefore = this.workspace.activeLeaf;
     let left = null;
     let right = null;
+    let finishNormal;
     const openedLeft = new Map();
     const openedRight = new Map();
     try {
-      if (validLeftPaths.length) {
-        left = this.createTabGroup();
-        for (const path of validLeftPaths) {
-          const file = this.plugin.app.vault.getAbstractFileByPath(path);
-          const leaf = openedLeft.size ? this.newTab(left.parent) : left;
-          await openStudyFile(leaf, file);
-          openedLeft.set(path, leaf);
-          this.plugin.logActivity?.(`Opened note: ${path.split('/').pop()}`);
-        }
+      if (saved.mode === 'normal' && saved.tree) {
+        finishNormal = await require('./normal-layout').restoreTree(this, classroom, previous);
       }
-      if (validRightTargets.length) {
-        right = left && saved.mode === 'full' ? this.newTab(left.parent) : left
-          ? this.workspace.createLeafBySplit(left, 'vertical')
-          : this.createTabGroup();
-        for (const [index, target] of validRightTargets) {
-          const leaf = openedRight.size ? this.newTab(right.parent) : right;
-          await this.openReader(leaf, { ...target, classroomId: classroom.id });
-          openedRight.set(index, leaf);
-        }
-      }
-      if (saved.mode === 'full' && saved.tabOrder?.length) {
-        const order = saved.tabOrder.map(entry => entry.path ? openedLeft.get(entry.path)
-          : openedRight.get(rightItems.indexOf(previous.rightItems[entry.reader])));
-        let pos = 0;
-        for (const leaf of new Set(order.filter(Boolean))) {
-          const group = leaf.parent;
-          if (group.children[pos] !== leaf) {
-            group.removeChild(leaf);
-            group.insertChild(pos, leaf);
+      if (!finishNormal) {
+        if (validLeftPaths.length) {
+          left = this.createTabGroup();
+          for (const path of validLeftPaths) {
+            const file = this.plugin.app.vault.getAbstractFileByPath(path);
+            const leaf = openedLeft.size ? this.newTab(left.parent) : left;
+            await openStudyFile(leaf, file);
+            openedLeft.set(path, leaf);
+            this.plugin.logActivity?.(`Opened note: ${path.split('/').pop()}`);
           }
-          pos++;
+        }
+        if (validRightTargets.length) {
+          right = left && saved.mode === 'full' ? this.newTab(left.parent) : left
+            ? this.workspace.createLeafBySplit(left, 'vertical')
+            : this.createTabGroup();
+          for (const [index, target] of validRightTargets) {
+            const leaf = openedRight.size ? this.newTab(right.parent) : right;
+            await this.openReader(leaf, { ...target, classroomId: classroom.id });
+            openedRight.set(index, leaf);
+          }
+        }
+        if (saved.mode === 'full' && saved.tabOrder?.length) {
+          const order = saved.tabOrder.map(entry => entry.path ? openedLeft.get(entry.path)
+            : openedRight.get(rightItems.indexOf(previous.rightItems[entry.reader])));
+          let pos = 0;
+          for (const leaf of new Set(order.filter(Boolean))) {
+            const group = leaf.parent;
+            if (group.children[pos] !== leaf) {
+              group.removeChild(leaf);
+              group.insertChild(pos, leaf);
+            }
+            pos++;
+          }
         }
       }
     } catch (error) {
@@ -550,9 +602,15 @@ class LayoutManager {
       const info = getState(leaf);
       if (leftPath(leaf, info) || isPdfFile(filePath(leaf, info.state))
         || info.type === VIEW_TYPE_SHAKTHI_WEB || info.type === 'empty'
-        || (info.type === 'webviewer' && this.managedReader(leaf))) {
+        || (info.type === 'webviewer' && (this.managedReader(leaf) || (finishNormal && restoredReaders.has(leaf))))) {
         leaf.detach();
       }
+    }
+    if (finishNormal) {
+      classroom.savedLayout = structuredClone(previous);
+      finishNormal();
+      this.arrange(classroom);
+      return;
     }
     if (options.reset || options.manual) {
       classroom.savedLayout = structuredClone({ ...saved, mode: saved.mode || 'split',
@@ -625,6 +683,11 @@ class LayoutManager {
   }
 
   ensureGroup(role) {
+    if (this.activeClassroom()?.savedLayout?.mode === 'normal') {
+      const active = this.workspace.activeLeaf;
+      if (this.rootLeaves().includes(active)) return active.parent;
+      return this.rootLeaves()[0]?.parent ?? this.createTabGroup().parent;
+    }
     if (this.activeClassroom()?.savedLayout?.mode === 'full') {
       const group = this.rootLeaves()[0]?.parent ?? this.createTabGroup().parent;
       this.setGroup('left', group);
@@ -770,6 +833,11 @@ class LayoutManager {
   }
 
   getActiveLeftMarkdownLeaf() {
+    if (this.activeClassroom()?.savedLayout?.mode === 'normal') {
+      const leaves = this.rootLeaves();
+      return [this.workspace.activeLeaf, this.lastMarkdown, ...leaves].find(leaf =>
+        leaves.includes(leaf) && getState(leaf).type === 'markdown' && leaf.view?.editor) || null;
+    }
     const group = this.group('left');
     const active = selectedLeaf(group);
     const isMarkdown = leaf => leaf && getState(leaf).type === 'markdown' && leaf.view?.editor;

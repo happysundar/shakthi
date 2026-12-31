@@ -460,3 +460,46 @@ test('O’Reilly links reuse the matching book by identifier without merging oth
   assert.equal(tab.state.browser, 'shakthi');
   assert.notEqual(await follow('first/456/ch01.html'), tab);
 });
+
+test('Normal preserves duplicate notes, sizes and focus independently by classroom', async () => {
+  const { layout, workspace, files, classrooms } = fixture();
+  await layout.activateClassroom('draw');
+  await layout.toggleLayout('normal');
+  const first = layout.rootLeaves()[0];
+  const other = workspace.createLeafBySplit(first, 'vertical');
+  await other.openFile(files.get('Notes/Ideas.md'));
+  first.parent.setDimension(37);
+  other.parent.setDimension(63);
+  layout.arrange(classrooms[1]);
+  assert.equal(workspace.rootSplit.children.length, 2);
+  await layout.toggleLayout('full');
+  assert.equal(workspace.rootSplit.children.length, 1);
+  await layout.toggleLayout('split');
+  await layout.activateClassroom('learn');
+  await layout.toggleLayout('normal');
+  await layout.activateClassroom('draw');
+  await layout.toggleLayout('normal');
+  assert.deepEqual(workspace.rootSplit.children.map(g => g.size), [37, 63]);
+  assert.equal(workspace.activeLeaf.parent, workspace.rootSplit.children[1]);
+  assert.deepEqual(layout.rootLeaves().map(l => l.state.file), ['Notes/Ideas.md', 'Draw.canvas', 'Notes/Ideas.md']);
+  await layout.activateClassroom('learn');
+  assert.equal(classrooms[0].savedLayout.mode, 'normal');
+  assert.equal(classrooms[0].savedLayout.rightItems.length, 2);
+  await layout.activateClassroom('draw');
+  assert.equal(workspace.rootSplit.children.length, 2);
+});
+
+test('manual Normal restore drops missing files without shifting the remaining tab references', async () => {
+  const { layout, workspace, files } = fixture();
+  await layout.activateClassroom('draw');
+  await layout.toggleLayout('normal');
+  const right = workspace.createLeafBySplit(layout.rootLeaves()[0], 'vertical');
+  await right.openFile(files.get('Study/Latest.md'));
+  await layout.saveLayout('draw');
+  await layout.toggleLayout('full');
+  files.delete('Notes/Ideas.md');
+  await layout.restoreLayout('draw');
+  assert.equal(layout.activeClassroom().savedLayout.mode, 'normal');
+  assert.deepEqual(layout.rootLeaves().map(leaf => leaf.state.file), ['Draw.canvas', 'Study/Latest.md']);
+  assert.equal(workspace.activeLeaf.state.file, 'Study/Latest.md');
+});

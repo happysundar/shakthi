@@ -455,6 +455,13 @@
 .shakthi-classroom-panel .sh-app-controls {
   display: flex; gap: 2px; margin-inline-start: auto;
 }
+.shakthi-classroom-panel .sh-app-controls button[data-shakthi-control=layout] {
+  display: inline-flex; align-items: center; gap: 4px; flex: none; width: auto;
+  padding: 0 7px; font: 600 12px var(--font-interface);
+}
+.shakthi-classroom-panel .sh-app-controls button[data-shakthi-control=layout] span {
+  display: flex; --icon-size: 14px;
+}
 .shakthi-classroom-panel .sh-app-controls button[data-shakthi-control=tools] {
   border: 1px solid var(--line);
 }
@@ -1958,4 +1965,11 @@ body[data-shakthi-size] .mod-root :is(.markdown-preview-view,.markdown-source-vi
   }
   .sh-preferences .setting-item-control { justify-content: flex-start; }
   .sh-preferences textarea { width: 100%; }
+}
+.shakthi-classroom-panel .sh-view-menu .sh-selected-mode {
+  display: flex; margin-inline-start: auto; color: var(--accent);
+}
+.shakthi-classroom-panel .sh-view-menu svg,
+.shakthi-classroom-panel .sh-app-controls button[data-shakthi-control=layout] .shakthi-btn-icon svg {
+  width: 16px; height: 16px;
 }

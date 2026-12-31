@@ -225,13 +225,31 @@ class ExplorerManager {
           new Notice('Saved layout for ' + classroom.name);
         } finally { save.disabled = false; }
       });
-      const full = classroom.savedLayout?.mode === 'full';
-      shortcut('layout', full ? 'columns-2' : 'square', full ? 'Split into notes and reading' : 'Use full pane',
-        () => layout.toggleLayout());
     }
     shortcut('new', 'plus', 'New classroom', () => this.promptNewClassroom());
     const newBtn = shortcuts.querySelector('[data-shakthi-control="new"]');
     const appControls = shortcuts.createDiv({ cls: 'sh-app-controls' });
+    if (classroom) {
+      const modes = [
+        ['split', 'Split', 'columns-2'],
+        ['full', 'Full', 'maximize'],
+        ['normal', 'Normal', 'panels-top-left'],
+      ];
+      const current = modes.find(([mode]) => mode === classroom.savedLayout?.mode) || modes[0];
+      const view = action(appControls, 'layout', current[2], 'View');
+      view.title = 'Layout: ' + current[1];
+      setIcon(view.createSpan(), 'chevron-down');
+      const menu = this.toolbarPopover(panel, view, 'View', 158);
+      menu.addClass('sh-view-menu');
+      for (const [mode, label, icon] of modes) {
+        const choice = action(menu, 'layout-' + mode, icon, label, async () => {
+          menu.hidePopover();
+          view.focus();
+          await layout.toggleLayout(mode, classroom.id);
+        });
+        if (mode === current[0]) setIcon(choice.createSpan({ cls: 'sh-selected-mode' }), 'check');
+      }
+    }
     const tools = shortcut('tools', 'settings', 'Preferences', null, appControls);
     this.renderTools(panel, tools, classroom, action);
     shortcut('exit', 'x', classroom ? 'Exit classroom and close Shakthi' : 'Close Shakthi',
@@ -432,8 +450,8 @@ class ExplorerManager {
     if (panel.parentElement && scrollTop && !this.page) panel.parentElement.scrollTop = scrollTop;
   }
 
-  renderTools(panel, trigger, classroom, action) {
-    const menu = panel.createDiv({ cls: 'sh-tools', attr: { popover: 'auto', role: 'group', 'aria-label': 'Preferences' } });
+  toolbarPopover(panel, trigger, label, maxWidth) {
+    const menu = panel.createDiv({ cls: 'sh-tools', attr: { popover: 'auto', role: 'group', 'aria-label': label } });
     trigger.type = 'button';
     trigger.popoverTargetElement = menu;
     menu.addEventListener('beforetoggle', event => {
@@ -442,17 +460,22 @@ class ExplorerManager {
       if (!open) return;
       const { clientWidth, clientHeight } = panel.ownerDocument.documentElement;
       const rect = trigger.getBoundingClientRect();
-      const width = Math.min(236, clientWidth - 16);
+      const width = Math.min(maxWidth, clientWidth - 16);
       const below = clientHeight - rect.bottom - 12;
       const above = rect.top - 12;
       Object.assign(menu.style, {
         width: width + 'px',
-        left: Math.max(8, Math.min(rect.left, clientWidth - width - 8)) + 'px',
+        left: Math.max(8, Math.min(rect.right - width, clientWidth - width - 8)) + 'px',
         top: below >= above ? (rect.bottom + 4) + 'px' : 'auto',
         bottom: below >= above ? 'auto' : (clientHeight - rect.top + 4) + 'px',
         maxHeight: Math.max(above, below) + 'px',
       });
     });
+    return menu;
+  }
+
+  renderTools(panel, trigger, classroom, action) {
+    const menu = this.toolbarPopover(panel, trigger, 'Preferences', 236);
     this.plugin.renderPaperSelector(menu, classroom);
     const { layout } = this.plugin;
     const item = (key, icon, label, run) => action(menu, key, icon, label, async () => {

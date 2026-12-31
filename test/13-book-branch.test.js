@@ -55,7 +55,7 @@ function verify() {
   document.body.dataset.result = 'passed';
 }
 
-function verifyActivity(render) {
+function verifyActivity({ render, toolbarPopover }) {
   const panel = document.querySelector('.shakthi-classroom-panel');
   HTMLElement.prototype.createEl = function(tag, opts = {}) {
     const el = document.createElement(tag);
@@ -68,7 +68,7 @@ function verifyActivity(render) {
   HTMLElement.prototype.createSpan = function(opts) { return this.createEl('span', opts); };
   HTMLElement.prototype.addClass = function(name) { this.classList.add(name); };
   const explorer = {
-    plugin: { tracker: {}, explorer: { refreshActivity() {} } }, renderTools() {},
+    toolbarPopover, plugin: { tracker: {}, explorer: { refreshActivity() {} } }, renderTools() {},
     renderLibrary(root) { root.createDiv({ cls: 'sh-list' }); },
     refresh() { render.call(this, panel, { name: 'Reading' }); },
     run(fn) { fn(); },
@@ -79,7 +79,9 @@ function verifyActivity(render) {
     if (!toggle?.clientHeight || toggle.getAttribute('aria-pressed') !== String(open)) throw Error('toolbar state');
     if (panel.querySelector('.sh-activity-pane')) throw Error('duplicate bottom row');
     if (!!panel.querySelector('.sh-calendar') !== open || !!panel.querySelector('.sh-list') === open) throw Error('wrong pane');
-    const [gear, close] = panel.querySelectorAll('.sh-app-controls button');
+    const [view, gear, close] = panel.querySelectorAll('.sh-app-controls button');
+    if (view.textContent !== 'View' || view.dataset.shakthiControl !== 'layout') throw Error('layout menu');
+    if (view.dataset.icon !== 'columns-2' || [...panel.querySelectorAll('.sh-view-menu button')].map(b => b.dataset.icon).join() !== 'columns-2,maximize,panels-top-left') throw Error('layout icons');
     if (gear.dataset.icon !== 'settings' || close.dataset.icon !== 'x') throw Error('app icons');
     if (gear.title !== 'Preferences' || !close.title.includes('close Shakthi')) throw Error('app labels');
     for (const width of [240, 320, 480]) {
@@ -98,10 +100,10 @@ function verifyActivity(render) {
 test('rendered book controls fit the sidebar and Activity opens only from the toolbar', { skip: !fs.existsSync(chrome) }, t => {
   const Module = require('node:module');
   const load = Module._load;
-  let render;
+  let render, toolbarPopover;
   try {
     Module._load = function(name, ...args) { return name === 'obsidian' ? {} : load.call(this, name, ...args); };
-    render = require('../src/lib/explorer').ExplorerManager.prototype.render;
+    ({ render, toolbarPopover } = require('../src/lib/explorer').ExplorerManager.prototype);
   } finally { Module._load = load; }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shakthi-branch-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
@@ -115,7 +117,7 @@ test('rendered book controls fit the sidebar and Activity opens only from the to
     function prependIcon(el, icon) { el.dataset.icon = icon; } function setIcon() {} function renderCalendar(el) { el.textContent = 'December'; }
     function renderPanelTouchHistory(root) { root.createDiv({ cls: 'shakthi-touch-history' }); }
     function classroomStyle() { return { icon: 'book-open', tone: 'book', cover: null }; }
-    try { (${verify})(); (${verifyActivity})(({${render}}).render) } catch (e) {document.body.dataset.result=e.message}</script>`);
+    try { (${verify})(); (${verifyActivity})({${render},${toolbarPopover}}) } catch (e) {document.body.dataset.result=e.message}</script>`);
   const output = execFileSync(chrome, ['--headless', '--no-first-run', '--disable-background-networking',
     '--user-data-dir=' + path.join(dir, 'profile'), '--dump-dom', 'file://' + html],
   { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
