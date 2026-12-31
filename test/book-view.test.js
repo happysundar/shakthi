@@ -223,6 +223,27 @@ test('active book card renders Variant B two-pill strip with save icon, activate
   picker.onChooseItem(items[1]);
   await new Promise(r => setImmediate(r));
   assert.deepEqual(calls.pinned, ['room-1', zKey, noteFile.path]);
+
+  // Touched today renders as a collapsible <details> with chevron, stays in-memory only
+  let storeSaves = 0;
+  plugin.store.save = async () => { storeSaves++; };
+  plugin.tracker.plugin = plugin;
+  const { renderPanelTouchHistory } = require('../src/lib/calendar');
+  const host = makeDomNode('div');
+  renderPanelTouchHistory(host, explorer, classroom);
+  const touchDetails = host.children[0];
+  assert.equal(touchDetails.tagName, 'DETAILS');
+  assert.equal(touchDetails.open, true);
+  const summary = touchDetails.children[0];
+  assert.equal(summary.tagName, 'SUMMARY');
+  assert.equal(summary.children[0].dataset.icon, 'chevron-right');
+  touchDetails.isConnected = true;
+  touchDetails.open = false;
+  touchDetails.ontoggle();
+  assert.equal(explorer.closedGroups.has('Touched today'), true);
+  assert.equal(storeSaves, 0, 'collapsing Touched today is never persisted to store');
+  renderPanelTouchHistory(host, explorer, classroom);
+  assert.equal(touchDetails.open, false, 'preserves collapsed state across in-memory repaints');
 });
 
 test('rendered active book card and two-pill strip fit narrow sidebars in light and dark themes', { skip: !fs.existsSync(chrome) }, t => {

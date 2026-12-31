@@ -214,7 +214,7 @@
   padding: 8px 10px;
   list-style: none;
 }
-.shakthi-classroom-panel .sh-list details[open] > summary svg,
+.shakthi-classroom-panel :is(.sh-list details, details.shakthi-touch-history)[open] > summary svg,
 .shakthi-classroom-panel .sh-row[aria-expanded=true] .sh-arrow { transform: rotate(90deg); }
 .shakthi-classroom-panel details + details { border-top: 1px solid var(--line); }
 .shakthi-classroom-panel .sh-list button.sh-row {
@@ -244,15 +244,17 @@
 }
 .shakthi-classroom-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .shakthi-touch-history {
-  padding: 10px;
+  padding: 0;
   font-size: 12px;
 }
 .sh-touch-header {
-  margin-bottom: 8px;
+  margin: 0;
+  padding: 8px 10px;
   font: 700 12px var(--font-interface);
   color: var(--ink);
 }
-.sh-touch-list { display: flex; flex-direction: column; gap: 2px; }
+.sh-touch-header small { color: var(--muted); }
+.sh-touch-list { display: flex; flex-direction: column; gap: 2px; padding: 0 10px 10px; }
 .sh-touch-empty { color: var(--muted); line-height: 1.45; }
 .sh-touch-row {
   display: flex;

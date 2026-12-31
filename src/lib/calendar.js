@@ -40,11 +40,19 @@ function appendMaterialSections(parent, explorer, room, items) {
 
 function paintTouchHistory(root, explorer, room, dateKey = localDateKey(new Date())) {
   const { tracker } = explorer.plugin;
-  root.replaceChildren();
-  const header = root.createDiv({ cls: 'sh-touch-header' });
-  header.createEl('strong', { text: dateKey === localDateKey(new Date()) ? 'Touched today' : 'Touched this day' });
+  const title = dateKey === localDateKey(new Date()) ? 'Touched today' : 'Touched this day';
   const entry = tracker.plugin.store.data.studyStats?.[dateKey]?.[room.id];
   const items = touchItems(entry);
+  root.open = !explorer.closedGroups?.has('Touched today');
+  root.ontoggle = () => {
+    if (root.isConnected) explorer.closedGroups?.[root.open ? 'delete' : 'add']('Touched today');
+  };
+  root.replaceChildren();
+  const header = root.createEl('summary', { cls: 'sh-touch-header' });
+  const icon = header.createSpan({ cls: 'shakthi-btn-icon', attr: { 'aria-hidden': 'true' } });
+  setIcon(icon, 'chevron-right');
+  header.createEl('strong', { text: title });
+  if (items.length) header.createEl('small', { text: String(items.length) });
   const list = root.createDiv({ cls: 'sh-touch-list' });
   if (!items.length) {
     list.createEl('small', { cls: 'sh-touch-empty', text: 'Open a note, book, or video to build today’s list.' });
@@ -55,7 +63,7 @@ function paintTouchHistory(root, explorer, room, dateKey = localDateKey(new Date
 
 function renderPanelTouchHistory(containerEl, explorer, room) {
   let root = containerEl.querySelector('.shakthi-touch-history');
-  if (!root) root = containerEl.createDiv({ cls: 'shakthi-touch-history' });
+  if (!root) root = containerEl.createEl('details', { cls: 'shakthi-touch-history' });
   paintTouchHistory(root, explorer, room);
 }
 
